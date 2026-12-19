@@ -79,6 +79,24 @@ class Settings(BaseSettings):
     # 24 s once and timed out at 129 s the next time.
     SOLUTION_THINKING_BUDGET: int = Field(default=4096, ge=0)
 
+    # Bellashuv: a 1 : 1 duel on one subject, matched from a queue.
+    DUEL_QUESTIONS: int = Field(default=20, gt=0)
+    DUEL_SECONDS: int = Field(default=600, gt=0)
+    # Once two wait in a subject's queue, everybody in it sees the others for this
+    # long before the server picks the pairs.
+    DUEL_PICK_SEC: int = Field(default=5, ge=0)
+    # From the pick to the first question: the app marks the picked opponent in
+    # the list, then shows the VS card counting to the same instant on both phones.
+    DUEL_COUNTDOWN_SEC: int = Field(default=6, ge=0)
+    # How long a dropped player may stay away before the other may finish alone.
+    DUEL_RECONNECT_GRACE_SEC: int = Field(default=60, ge=0)
+    DUEL_REACTION_COOLDOWN_SEC: int = Field(default=10, ge=0)
+    # Questions either player met in a duel this recently are used last.
+    DUEL_FRESH_DAYS: int = Field(default=30, ge=0)
+    # The same two players are matched at most this many times in a row while
+    # somebody else is waiting.
+    DUEL_SAME_PAIR_LIMIT: int = Field(default=3, gt=0)
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 

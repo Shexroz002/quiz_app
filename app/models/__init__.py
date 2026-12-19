@@ -13,3 +13,4 @@ from app.models.account.contact import Contact
 from app.models.notification import Notification, NotificationType, NotificationActionType
 from app.models.group.student_group import StudentGroup, StudentGroupMember
 from app.models.solution import ExplanationFeedback, QuestionExplanation, SolveRequest
+from app.models.duel import Duel, DuelAnswer
