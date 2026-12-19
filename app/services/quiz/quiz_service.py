@@ -133,8 +133,16 @@ async def save_quiz_from_json(
             await db.flush()
 
             for img_url in q.get("images", []):
-                image_url = pdf_images_list[image_count] if image_count < len(pdf_images_list) else img_url
+                mapped = image_count < len(pdf_images_list)
+                image_url = pdf_images_list[image_count] if mapped else img_url
                 image_count += 1
+
+                # Ortida fayl yo'q joy egallovchi ("[image_1]") rasm manzili
+                # emas: uni saqlasak, testda buzuq rasm ko'rinadi. Rasm
+                # qaytarmaydigan provayderlarda shunday bo'ladi.
+                if not mapped and not str(img_url).startswith(("http://", "https://")):
+                    continue
+
                 db.add(
                     QuestionImage(
                         question_id=question.id,

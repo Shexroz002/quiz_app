@@ -1,4 +1,5 @@
 from app.core.config import settings
+from app.services.ai.providers.anthropic_provider import AnthropicProvider
 from app.services.ai.providers.gemini_provider import GeminiProvider
 from app.services.ai.providers.mistral_provider import MistralProvider
 
@@ -22,6 +23,16 @@ def get_provider(name: str, logger):
             model=settings.MISTRAL_MODEL,
             request_timeout_sec=settings.MISTRAL_REQUEST_TIMEOUT_SEC,
             retry_max_elapsed_sec=settings.MISTRAL_RETRY_MAX_ELAPSED_SEC,
+            logger=logger,
+        )
+
+    if name == "anthropic":
+        return AnthropicProvider(
+            api_key=settings.ANTHROPIC_API_KEY,
+            model=settings.ANTHROPIC_MODEL,
+            request_timeout_sec=settings.ANTHROPIC_REQUEST_TIMEOUT_SEC,
+            effort=settings.ANTHROPIC_EFFORT,
+            max_output_tokens=settings.ANTHROPIC_MAX_OUTPUT_TOKENS,
             logger=logger,
         )
 

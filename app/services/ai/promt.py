@@ -44,7 +44,12 @@ __SUBJECT_RULE__
 5. Convert a table inside a question to Markdown and put it in "table_markdown".
 6. __IMAGE_RULE__
 7. Mark the correct option with "is_correct": true and every other option false.
-   When the correct answer is not recoverable, leave all options false.
+   Look for the paper's own answer key first -- a line or table of letters such
+   as "1-A 2-B 3-D", usually on the last page or after the questions. When it is
+   there it decides the answer, even where your own working disagrees with it.
+   With no key, solve the question yourself and mark the answer you arrive at.
+   Leave every option false only when the question cannot be answered at all --
+   a missing diagram, text cut off mid-sentence.
 8. "meta" is written in Uzbek and carries the question's difficulty and topic.
 9. Write every mathematics, physics and chemistry formula as LaTeX inside $...$
    -- "$E=mc^2$", "$\\frac{a}{b}$", "$\\sqrt{x}$", "$\\pi$", "^\\circ" -- never as

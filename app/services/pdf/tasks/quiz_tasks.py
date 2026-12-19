@@ -13,6 +13,7 @@ from app.models.quiz.ai_quiz.pdf_to_quiz import PDFJob, PDFJobStatus
 from app.models.quiz.quiz import QuizGenerateType
 from app.services.ai.ai_service import AIQuizParser as UniversalAIQuizParser
 from app.services.ai.promt import (
+    QUIZ_PROMPT,
     QUIZ_PROMPT_MISTRAL,
     QUIZ_SCHEMA,
     QUIZ_SCHEMA_MISTRAL,
@@ -96,12 +97,34 @@ class AIQuizTaskService:
 
         return parser_progress
 
+    #: PDF yo'lidagi provayderlar, har biri o'z promti bilan. Promt bilan
+    #: provayderni aralashtirib bo'lmaydi: Mistral promti OCR qaytargan rasm
+    #: id'lariga tayanadi, boshqalarda esa bunday id umuman yo'q.
+    PDF_PARSERS = {
+        "anthropic": (QUIZ_PROMPT, QUIZ_SCHEMA_MISTRAL),
+        "mistral": (QUIZ_PROMPT_MISTRAL, QUIZ_SCHEMA_MISTRAL),
+        "gemini": (QUIZ_PROMPT, QUIZ_SCHEMA),
+    }
+
+    DEFAULT_PDF_PROVIDER = "anthropic"
+
     def _build_parser(self, provider_name: str | None) -> UniversalAIQuizParser:
-        provider = get_provider('mistral', logger=self.logger)
+        name = (provider_name or self.DEFAULT_PDF_PROVIDER).lower()
+
+        if name not in self.PDF_PARSERS:
+            self.logger.warning(
+                "Unknown PDF provider %r; falling back to %s",
+                provider_name,
+                self.DEFAULT_PDF_PROVIDER,
+            )
+            name = self.DEFAULT_PDF_PROVIDER
+
+        prompt, schema = self.PDF_PARSERS[name]
+
         return UniversalAIQuizParser(
-            provider=provider,
-            prompt=QUIZ_PROMPT_MISTRAL,
-            schema=QUIZ_SCHEMA_MISTRAL,
+            provider=get_provider(name, logger=self.logger),
+            prompt=prompt,
+            schema=schema,
         )
 
     async def _save_result(

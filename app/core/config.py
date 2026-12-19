@@ -44,6 +44,13 @@ class Settings(BaseSettings):
 
     DEEPSEEK_API_KEY: str | None = None
     DEEPSEEK_MODEL: str = "deepseek-chat"
+    ANTHROPIC_API_KEY: str
+    ANTHROPIC_MODEL: str
+    ANTHROPIC_REQUEST_TIMEOUT_SEC: int = Field(default=120, gt=0)
+    #: Javob chuqurligi: low | medium | high | xhigh | max. Bo'sh qoldirilsa,
+    #: model o'z standart darajasida ishlaydi.
+    ANTHROPIC_EFFORT: str | None = "medium"
+    ANTHROPIC_MAX_OUTPUT_TOKENS: int = Field(default=32000, gt=0)
     BASE_URL: str = "https://api.myedunova.uz"
     MONGO_INITDB_ROOT_USERNAME:str
     MONGO_INITDB_ROOT_PASSWORD:str
