@@ -95,6 +95,7 @@ async def save_quiz_from_json(
         progress: Optional[ProgressCb] = None,
         image_map: Optional[dict[str, str]] = None,
         fallback_subject: Optional[str] = None,
+        figures: Optional[dict[int, list[str]]] = None,
 ) -> tuple[int, int]:
     # Resolved before anything is written: an unfilable quiz must not be stored
     # half-way, and the error should reach the user unchanged.
@@ -117,10 +118,9 @@ async def save_quiz_from_json(
             pdf_images = pdf_server.save_image_map(pdf_path,image_map)
 
         question_count = 0
-        print("PDF IMAGES:", pdf_images)
         pdf_images_list = list(pdf_images.values())
         image_count = 0
-        for q in data["questions"]:
+        for position, q in enumerate(data["questions"]):
             question = Question(
                 quiz_id=quiz.id,
                 question_text=q["question"],
@@ -132,23 +132,31 @@ async def save_quiz_from_json(
             db.add(question)
             await db.flush()
 
-            for img_url in q.get("images", []):
-                mapped = image_count < len(pdf_images_list)
-                image_url = pdf_images_list[image_count] if mapped else img_url
-                image_count += 1
+            # PDF'dagi joylashuv bo'yicha topilgan rasm modelning "images"
+            # ro'yxatidan ishonchliroq: model "A va B nuqtalar orasidagi
+            # sig'im" kabi savolda rasmni umuman tilga olmaydi.
+            placed = (figures or {}).get(position)
+            if placed:
+                for path in placed:
+                    db.add(QuestionImage(question_id=question.id, image_url=path))
+            else:
+                for img_url in q.get("images", []):
+                    mapped = image_count < len(pdf_images_list)
+                    image_url = pdf_images_list[image_count] if mapped else img_url
+                    image_count += 1
 
-                # Ortida fayl yo'q joy egallovchi ("[image_1]") rasm manzili
-                # emas: uni saqlasak, testda buzuq rasm ko'rinadi. Rasm
-                # qaytarmaydigan provayderlarda shunday bo'ladi.
-                if not mapped and not str(img_url).startswith(("http://", "https://")):
-                    continue
+                    # Ortida fayl yo'q joy egallovchi ("[image_1]") rasm
+                    # manzili emas: uni saqlasak, testda buzuq rasm
+                    # ko'rinadi. Rasm qaytarmaydigan provayderlarda shunday.
+                    if not mapped and not str(img_url).startswith(("http://", "https://")):
+                        continue
 
-                db.add(
-                    QuestionImage(
-                        question_id=question.id,
-                        image_url=image_url
+                    db.add(
+                        QuestionImage(
+                            question_id=question.id,
+                            image_url=image_url
+                        )
                     )
-                )
 
             for opt in q.get("options", []):
                 db.add(

@@ -2,12 +2,13 @@ import asyncio
 import logging
 import os
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, NamedTuple
 
 from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
 from app.core.celery_app import celery_app
+from app.core.config import settings
 from app.core.database.base import CeleryAsyncSessionLocal
 from app.models.quiz.ai_quiz.pdf_to_quiz import PDFJob, PDFJobStatus
 from app.models.quiz.quiz import QuizGenerateType
@@ -20,6 +21,7 @@ from app.services.ai.promt import (
     ai_generator_by_description,
 )
 from app.services.ai.providers.provider_factory import get_provider
+from app.services.pdf.figures import extract_figures, match_figures
 from app.services.pdf.redis_pubsub_service import update_job_status
 from app.services.quiz.quiz_service import save_quiz_from_json
 
@@ -127,6 +129,40 @@ class AIQuizTaskService:
             schema=schema,
         )
 
+    class FigureOutcome(NamedTuple):
+        """Rasm biriktirish natijasi va u to'liq chiqdimi."""
+
+        figures: dict[int, list[str]] | None
+        complete: bool
+
+    async def _question_figures(
+            self,
+            pdf_path: str | None,
+            data: dict[str, Any],
+    ) -> "AIQuizTaskService.FigureOutcome":
+        """PDF'dagi rasmlarni kesib, model qaytargan savollarga bog'laydi.
+
+        Rasm -- qo'shimcha qiymat: uni ajratib bo'lmasa ham test saqlanishi
+        kerak, shuning uchun har qanday xatolik yutiladi va faqat jurnalga
+        yoziladi.
+
+        ``complete`` -- topilgan har bir rasm o'z savoliga ulandimi. Ulanmay
+        qolgani bo'lsa, PDF o'chirilmaydi: aks holda nosozlikni keyin
+        tekshirib bo'lmaydi, chunki tahlil tugashi bilan fayl yo'qoladi.
+        """
+        if not pdf_path or not os.path.exists(pdf_path):
+            return self.FigureOutcome(None, True)
+
+        try:
+            blocks = await asyncio.to_thread(extract_figures, pdf_path)
+            matched = match_figures(blocks, data.get("questions", []))
+            return self.FigureOutcome(matched, len(matched) == len(blocks))
+        except Exception:
+            self.logger.warning(
+                "PDF rasmlarini ajratib bo'lmadi: %s", pdf_path, exc_info=True
+            )
+            return self.FigureOutcome(None, False)
+
     async def _save_result(
             self,
             *,
@@ -136,6 +172,7 @@ class AIQuizTaskService:
             quiz_generate_type: QuizGenerateType,
             progress: ProgressCb,
             fallback_subject: str | None = None,
+            figures: dict[int, list[str]] | None = None,
     ) -> tuple[int, int]:
         await self._update_status(
             job_id=str(job.id),
@@ -153,6 +190,7 @@ class AIQuizTaskService:
             progress=progress,
             image_map=image_map,
             fallback_subject=fallback_subject,
+            figures=figures,
         )
         return quiz_id, question_count
 
@@ -193,15 +231,18 @@ class AIQuizTaskService:
         result, image_map = await parser.parse_pdf(
             pdf_path=job.file_path,
             progress=progress_cb,
-            timeout_sec=120,
+            timeout_sec=settings.AI_PDF_TIMEOUT_SEC,
         )
+
+        outcome = await self._question_figures(job.file_path, result)
 
         quiz_id, question_count = await self._save_result(
             job=job,
             data=result,
             quiz_generate_type=QuizGenerateType.PDF,
             progress=progress_cb,
-            image_map=image_map
+            image_map=image_map,
+            figures=outcome.figures,
         )
 
         await self._complete_job(
@@ -210,7 +251,14 @@ class AIQuizTaskService:
             question_count=question_count,
         )
 
-        await self._cleanup_file(job.file_path)
+        if outcome.complete:
+            await self._cleanup_file(job.file_path)
+        else:
+            self.logger.warning(
+                "PDF saqlab qolindi, rasm biriktirish chala: %s (quiz_id=%s)",
+                job.file_path,
+                quiz_id,
+            )
 
     async def generate_from_description(self, job_id) -> None:
         result = await self.db.execute(
@@ -244,7 +292,7 @@ class AIQuizTaskService:
 
         result, image_map = await parser.quiz_generate_by_description(
             progress=progress_cb,
-            timeout_sec=120,
+            timeout_sec=settings.AI_PDF_TIMEOUT_SEC,
         )
         logger.info("AI javobi: %s", result)
         quiz_id, question_count = await self._save_result(

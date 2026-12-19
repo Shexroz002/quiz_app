@@ -50,7 +50,18 @@ class Settings(BaseSettings):
     #: Javob chuqurligi: low | medium | high | xhigh | max. Bo'sh qoldirilsa,
     #: model o'z standart darajasida ishlaydi.
     ANTHROPIC_EFFORT: str | None = "medium"
-    ANTHROPIC_MAX_OUTPUT_TOKENS: int = Field(default=32000, gt=0)
+    #: Model 128K gacha chiqara oladi, oqim bilan ishlaganda tavsiya etilgan
+    #: standart esa 64K. 32K kam edi: 9 betlik, 3 variantli imtihon varaqasi
+    #: 90 savol va ~34 ming token berdi va javob yarmida uzilib qoldi.
+    ANTHROPIC_MAX_OUTPUT_TOKENS: int = Field(default=64000, gt=0)
+
+    #: Bitta PDF so'rovining to'liq byudjeti. Provayderning o'z timeout'i
+    #: (ANTHROPIC_REQUEST_TIMEOUT_SEC) oqim ikki bo'lak orasida qotib
+    #: qolganini sezadi; bu esa butun so'rov qancha davom etishi mumkinligini
+    #: belgilaydi. 68 betlik test ~50 soniyada tahlil bo'ladi, shuning uchun
+    #: 120 soniya zich hujjatda yetmay qolardi: 90 savollik varaq 199
+    #: soniyada tahlil bo'ldi.
+    AI_PDF_TIMEOUT_SEC: int = Field(default=600, gt=0)
     BASE_URL: str = "https://api.myedunova.uz"
     MONGO_INITDB_ROOT_USERNAME:str
     MONGO_INITDB_ROOT_PASSWORD:str
