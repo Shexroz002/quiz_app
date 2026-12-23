@@ -67,7 +67,7 @@ class ContactRepository(BaseRepository[Contact]):
     async def contact_suggestions(self, contact_user_id: int, search: str | None = None) -> Sequence[User]:
         contacts = await self._contact_list(contact_user_id)
         contact_ids = {contact.friend_id for contact in contacts}
-        stmt = select(User).where(~User.id.in_(contact_ids.union({contact_user_id})))
+        stmt = select(User).where(~User.id.in_(contact_ids.union({contact_user_id})), User.is_bot.is_(False))
         if search:
             search_term = f"%{search}%"
 

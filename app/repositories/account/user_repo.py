@@ -59,7 +59,7 @@ class UserRepository(BaseRepository[User]):
                 (Contact.friend_id == User.id) &
                 (Contact.user_id == current_user_id)
             )
-            .where(User.id != current_user_id)
+            .where(User.id != current_user_id, User.is_bot.is_(False))
         )
 
         if search:

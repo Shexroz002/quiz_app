@@ -114,6 +114,19 @@ class Settings(BaseSettings):
     # The same two players are matched at most this many times in a row while
     # somebody else is waiting.
     DUEL_SAME_PAIR_LIMIT: int = Field(default=3, gt=0)
+    # Waiting alone this long, a student is matched with one of the server's
+    # stand-in players instead.
+    DUEL_BOT_AFTER_SEC: int = Field(default=70, ge=0)
+    # How many stand-in accounts the server keeps.
+    DUEL_BOTS: int = Field(default=36, gt=0)
+
+    # Push notifications (FCM). The Firebase service-account JSON; unset turns
+    # pushes off. Never commit the file.
+    FIREBASE_CREDENTIALS_FILE: str | None = None
+    # No pushes in these local hours: a reminder waits for the morning, an
+    # invitation (stale by then) is dropped.
+    PUSH_QUIET_START: str = "22:00"
+    PUSH_QUIET_END: str = "07:30"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

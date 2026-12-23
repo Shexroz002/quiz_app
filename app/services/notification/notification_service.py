@@ -43,6 +43,11 @@ class NotificationService:
             await self.repo.db.refresh(notification)
         if not deliver:
             return notification
+        if commit:
+            # Imported here: the push task module imports the Celery app, whose
+            # task modules import this service.
+            from app.services.notification.push import queue_push
+            queue_push(notification)
 
         count_notifications = await self.repo.count_notifications(notification.recipient_id)
 
@@ -58,6 +63,8 @@ class NotificationService:
         return notification
 
     async def publish_notification(self, notification) -> None:
+        from app.services.notification.push import queue_push
+        queue_push(notification)
         count = await self.repo.count_notifications(notification.recipient_id)
         payload = {
             "id": notification.id,

@@ -10,7 +10,7 @@ from app.models.quiz.mistake_review import MistakeReview
 from app.models.science.school_subject import Subject
 from app.models.account.user_subject import UserSubject
 from app.models.account.contact import Contact
-from app.models.notification import Notification, NotificationType, NotificationActionType
+from app.models.notification import DeviceToken, Notification, NotificationType, NotificationActionType
 from app.models.group.student_group import StudentGroup, StudentGroupMember
 from app.models.solution import ExplanationFeedback, QuestionExplanation, SolveRequest
 from app.models.duel import Duel, DuelAnswer

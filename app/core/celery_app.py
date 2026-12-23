@@ -53,4 +53,5 @@ celery_app.conf.beat_schedule = {
 from app.services.quiz.tasks import mistake_tasks  # noqa: E402, F401
 from app.services.quiz.tasks import session_tasks  # noqa: E402, F401
 from app.bot import tasks as telegram_tasks  # noqa: E402, F401
+from app.services.notification import push as push_tasks  # noqa: E402, F401
 from app.services.solution import tasks as solution_tasks  # noqa: E402, F401

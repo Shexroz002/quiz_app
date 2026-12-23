@@ -1,3 +1,4 @@
+import secrets
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -6,7 +7,8 @@ from app.core.database.base import AsyncSessionLocal
 from app.models.duel import DuelEndReason
 from app.repositories.duel.duel_repo import DuelRepository
 from app.schemas.quiz.question import BASE_URL
-from app.services.duel import rules
+from app.core.security.password_hash import hash_password
+from app.services.duel import bots, rules
 
 
 @dataclass
@@ -70,6 +72,37 @@ class DuelStore:
                     "wins": wins,
                 }
             return cards
+
+    async def bot_ids(self, count: int) -> list[int]:
+        """The stand-in accounts, creating any of the first ``count`` still missing.
+
+        Each gets a random password nobody knows, and login refuses bots anyway.
+        """
+        async with self._session() as db:
+            repo = DuelRepository(db)
+            have = await repo.bot_ids()
+            if len(have) >= count:
+                return have
+            wanted = bots.personas(count + 12)
+            taken = await repo.taken_usernames([p.username for p in wanted])
+            for persona in wanted:
+                if len(have) >= count:
+                    break
+                if persona.username in taken:
+                    continue
+                user = await repo.add_bot(
+                    username=persona.username, first_name=persona.first_name, last_name=persona.last_name,
+                    school_name=persona.school_name, education_level=persona.education_level,
+                    password_hash=hash_password(secrets.token_urlsafe(32)),
+                )
+                have.append(user.id)
+            await db.commit()
+            return have
+
+    async def answer_profile(self, user_id: int) -> tuple[int, int, float | None]:
+        """(answers, right ones, median seconds per answer) from the student's recent duels."""
+        async with self._session() as db:
+            return await DuelRepository(db).answer_profile(user_id)
 
     async def start(self, subject: str, a_id: int, b_id: int, starts_at: datetime,
                     ends_at: datetime) -> StartedDuel | None:

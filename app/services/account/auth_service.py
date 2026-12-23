@@ -23,7 +23,7 @@ class AuthService:
     async def login(self, username: str, password: str):
         user = await self.repo.get_by_username(username)
 
-        if not user or not verify_password(password, user.password_hash):
+        if not user or user.is_bot or not verify_password(password, user.password_hash):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid credentials",

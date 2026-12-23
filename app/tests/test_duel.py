@@ -7,7 +7,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from fastapi import HTTPException
 
 from app.models.duel import DuelEndReason, DuelStatus
-from app.services.duel import rules
+import random
+
+from app.services.duel import bots, rules
 from app.services.duel.hub import DuelHub
 from app.services.duel.store import StartedDuel
 
@@ -87,6 +89,12 @@ class FakeStore:
     async def best_streak(self, user_id, exclude_duel_id):
         return 1
 
+    async def bot_ids(self, count):
+        return [900, 901]
+
+    async def answer_profile(self, user_id):
+        return (40, 30, 12.0)
+
 
 async def settle():
     """Lets the hub's background tasks (the pick, the countdown) run."""
@@ -97,7 +105,7 @@ async def settle():
 def _settings(**over):
     values = dict(DUEL_QUESTIONS=QUESTIONS, DUEL_SECONDS=600, DUEL_COUNTDOWN_SEC=0, DUEL_PICK_SEC=0,
                   DUEL_RECONNECT_GRACE_SEC=60,
-                  DUEL_REACTION_COOLDOWN_SEC=10, DUEL_SAME_PAIR_LIMIT=3)
+                  DUEL_REACTION_COOLDOWN_SEC=10, DUEL_SAME_PAIR_LIMIT=3, DUEL_BOT_AFTER_SEC=70, DUEL_BOTS=2)
     values.update(over)
     return patch.multiple("app.services.duel.hub.settings", **values)
 
@@ -149,7 +157,7 @@ class HubTests(IsolatedAsyncioTestCase):
         await self.hub.connect(2, self.b)
 
     async def asyncTearDown(self):
-        for task in list(self.hub.pick_tasks.values()):
+        for task in list(self.hub.pick_tasks.values()) + list(self.hub.bot_tasks.values()):
             task.cancel()
         for duel in list(self.hub.duels.values()):
             for task in duel.tasks:
@@ -346,3 +354,132 @@ class ServiceTests(IsolatedAsyncioTestCase):
         with self.assertRaises(HTTPException) as caught:
             await self._service(duel).detail(SimpleNamespace(id=3), 7)
         self.assertEqual(caught.exception.status_code, 404)
+
+
+class BotRulesTests(TestCase):
+    def test_personas_are_distinct_and_the_same_every_time(self):
+        first, again = bots.personas(36), bots.personas(36)
+        self.assertEqual(first, again)
+        self.assertEqual(len({p.username for p in first}), 36)
+        self.assertEqual(len({(p.first_name, p.last_name) for p in first}), 36)
+        for p in first:
+            self.assertRegex(p.username, r"^[a-z0-9_.]+$")
+
+    def test_a_girls_surname_takes_the_feminine_form(self):
+        for p in bots.personas(36):
+            if p.first_name in bots.FEMALE:
+                self.assertTrue(p.last_name.endswith("a"), p)
+
+    def test_a_new_student_meets_an_average_pupil(self):
+        style = bots.style_for(None, None, 0, random.Random(1))
+        self.assertAlmostEqual(style.accuracy, bots.DEFAULT_ACCURACY, delta=0.13)
+
+    def test_the_bot_follows_a_seasoned_students_level(self):
+        strong = bots.style_for(0.9, 10.0, 200, random.Random(1))
+        weak = bots.style_for(0.35, 30.0, 200, random.Random(1))
+        self.assertGreater(strong.accuracy, weak.accuracy)
+        self.assertLess(strong.pace, weak.pace)
+
+    def test_answers_take_a_pupils_time(self):
+        rng = random.Random(3)
+        style = bots.Style(accuracy=0.6, pace=15)
+        question = {"text": "Agar x + 2 = 5 bo‘lsa, x ni toping.", "options": [{"text": "3"}, {"text": "4"}]}
+        delays = [bots.answer_delay(question, style, rng) for _ in range(200)]
+        self.assertGreaterEqual(min(delays), 3.5)
+        self.assertLessEqual(max(delays), 60)
+
+    def test_the_bot_always_reaches_the_last_question(self):
+        self.assertLessEqual(bots.fit_to_clock(40, 100, 10) * 10, 100)
+        self.assertEqual(bots.fit_to_clock(5, 600, 10), 5)
+
+    def test_the_bot_hurries_once_the_student_has_finished(self):
+        self.assertEqual(bots.hurry(20, False), 20)
+        self.assertAlmostEqual(bots.hurry(20, True), 20 * bots.HURRY)
+        self.assertEqual(bots.hurry(4, True), 2.5, "never instant")
+
+    def test_a_wrong_answer_is_never_the_key(self):
+        rng = random.Random(0)
+        for _ in range(50):
+            self.assertNotEqual(bots.pick_option(list("ABCD"), "B", False, rng), "B")
+        self.assertEqual(bots.pick_option(list("ABCD"), "B", True, rng), "B")
+
+
+class BotMatchTests(IsolatedAsyncioTestCase):
+    """A student alone in a queue meets a bot; with company, never."""
+
+    async def asyncSetUp(self):
+        self.patch = _settings()
+        self.patch.start()
+        self.clock = Clock()
+        self.store = FakeStore()
+
+        async def no_wait(seconds):
+            await asyncio.sleep(0)
+
+        self.hub = DuelHub(self.store, clock=self.clock, rng=random.Random(5), bot_sleep=no_wait)
+        self.a, self.b = FakeSocket(), FakeSocket()
+        await self.hub.connect(1, self.a)
+        await self.hub.connect(2, self.b)
+
+    async def asyncTearDown(self):
+        for task in list(self.hub.pick_tasks.values()) + list(self.hub.bot_tasks.values()):
+            task.cancel()
+        for duel in list(self.hub.duels.values()):
+            for task in duel.tasks:
+                task.cancel()
+        self.patch.stop()
+
+    async def test_alone_in_the_queue_a_student_meets_a_bot(self):
+        await self.hub.join_queue(1, "Matematika")
+        await settle()
+        intro = self.a.events("duel:matched")[0]
+        self.assertIn(intro["opponent"]["user_id"], (900, 901))
+        self.assertEqual(self.hub.waiting(), 0)
+
+    async def test_the_bot_first_shows_up_in_the_list_like_a_person(self):
+        await self.hub.join_queue(1, "Matematika")
+        await settle()
+        bot = self.a.events("duel:matched")[0]["opponent"]["user_id"]
+        shown = [v for v in self.a.events("queue:waiting") if v["candidates"]]
+        self.assertEqual(shown[0]["candidates"][0]["user_id"], bot)
+        self.assertEqual(shown[0]["waiting"], 2)
+        self.assertIsNotNone(shown[0]["pick_at"])
+        self.assertEqual(self.hub.bots_shown, {})
+
+    async def test_the_bot_plays_every_question_in_order_and_the_duel_ends(self):
+        await self.hub.join_queue(1, "Matematika")
+        await settle()
+        duel_id = self.a.events("duel:matched")[0]["duel_id"]
+        bot = self.a.events("duel:matched")[0]["opponent"]["user_id"]
+        for position in range(1, QUESTIONS + 1):
+            await self.hub.answer(1, duel_id, position, "B")
+        for _ in range(10):
+            await settle()
+        bot_answers = [a for a in self.store.answers if a[1] == bot]
+        self.assertEqual([a[3] for a in bot_answers], list(range(1, QUESTIONS + 1)))
+        self.assertEqual(len(self.a.events("duel:progress")), QUESTIONS)
+        self.assertEqual(len(self.a.events("duel:finished")), 1)
+        self.assertEqual(self.a.events("error"), [])
+
+    async def test_two_students_are_matched_with_each_other_not_with_bots(self):
+        await self.hub.join_queue(1, "Matematika")
+        await self.hub.join_queue(2, "Matematika")
+        await settle()
+        self.assertEqual(self.a.events("duel:matched")[0]["opponent"]["user_id"], 2)
+
+    async def test_leaving_the_queue_calls_the_bot_off(self):
+        self.hub.bot_sleep = lambda seconds: asyncio.sleep(0.05)
+        await self.hub.join_queue(1, "Matematika")
+        await self.hub.leave_queue(1)
+        await asyncio.sleep(0.1)
+        self.assertEqual(self.a.events("duel:matched"), [])
+        self.assertEqual(self.hub.bot_tasks, {})
+
+    async def test_a_bot_is_not_given_to_two_students_at_once(self):
+        await self.hub.join_queue(1, "Matematika")
+        await settle()
+        await self.hub.join_queue(2, "Fizika")
+        await settle()
+        first = self.a.events("duel:matched")[0]["opponent"]["user_id"]
+        second = self.b.events("duel:matched")[0]["opponent"]["user_id"]
+        self.assertNotEqual(first, second)

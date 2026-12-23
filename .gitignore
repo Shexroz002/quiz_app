@@ -223,3 +223,6 @@ authdata.json
 .cloudstorage
 storage
 *.sql
+
+# Service-account keys (Firebase push). Never commit.
+secrets/

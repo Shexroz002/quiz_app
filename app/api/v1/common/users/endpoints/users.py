@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, UploadFile, File
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi_pagination import Page
 
 from app.api.v1.common.auth.dependencies.current_user import get_current_user
@@ -11,7 +11,11 @@ users_router = APIRouter(prefix="",)
 
 @users_router.get("/{user_id}/", response_model=UserListSchema)
 async def get_user(user_id: int, user_service: UserService = Depends(get_user_service)):
-    return await user_service.get(user_id)
+    user = await user_service.get(user_id)
+    # Bellashuv bots have no profile to show.
+    if getattr(user, "is_bot", False):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return user
 
 
 @users_router.put("/{user_id}/avatar/")

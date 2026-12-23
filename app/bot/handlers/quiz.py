@@ -277,16 +277,33 @@ async def cancel_ai_generation(callback: CallbackQuery, state: FSMContext):
         pass
 
 
-@router.message(QuizGenerationState.waiting_for_pdf, F.document)
-async def receive_pdf_for_quiz(message: Message, state: FSMContext, bot: Bot):
+def _is_pdf(document) -> bool:
+    """Fayl PDF'mi.
+
+    Nom asosiy mezon, chunki `pdf_job_service` ham aynan `.pdf` kengaytmasini
+    talab qiladi -- shu yerda boshqacha qaror qilsak, foydalanuvchi "fayl
+    qabul qilindi" degan xabarni ko'rib, keyin xatoga uchrardi. Telegram ba'zan
+    nom bermaydi; o'sha holatdagina turga qaraymiz.
+    """
+    name = (document.file_name or "").lower()
+    if name:
+        return name.endswith(".pdf")
+    return document.mime_type == "application/pdf"
+
+
+async def _start_pdf_quiz(message: Message, bot: Bot, document) -> None:
+    """PDF'dan test yaratishni boshlaydi va jarayonni kuzatadi.
+
+    Alohida funksiya, chunki PDF botga ikki yo'l bilan keladi: "Test yaratish"
+    tugmasidan keyin va shunchaki chatga tashlanganda. Ikki nusxa kod vaqt
+    o'tib bir-biridan ajralib ketardi.
+    """
     telegram_user = message.from_user
-    document = message.document
-    if telegram_user is None or document is None:
+    if telegram_user is None:
         return
 
     user = await get_user_by_telegram_id(telegram_user.id)
     if not user:
-        await state.clear()
         await message.answer("Avval /start orqali ro'yxatdan o'ting.")
         return
 
@@ -313,15 +330,19 @@ async def receive_pdf_for_quiz(message: Message, state: FSMContext, bot: Bot):
                 user_id=user.id,
             )
         await _watch_job(bot, message.chat.id, status_message, job)
-        await state.clear()
     except HTTPException as exc:
         await status_message.edit_text(format_failed_text(str(exc.detail)))
     except Exception:
         await status_message.edit_text(format_failed_text())
 
 
-@router.message(QuizGenerationState.waiting_for_pdf)
+@router.message(QuizGenerationState.waiting_for_pdf, ~F.document)
 async def reject_non_pdf(message: Message):
+    """Tugma bosilgan, lekin fayl o'rniga matn kelgan.
+
+    `~F.document`: fayllar bu yerda to'xtamaydi, ular `receive_any_pdf` ga
+    boradi -- PDF ham, PDF bo'lmagani ham o'sha yerda hal qilinadi.
+    """
     await message.answer("Iltimos, PDF fayl yuboring.")
 
 
@@ -383,3 +404,30 @@ async def start_generated_quiz(callback: CallbackQuery):
         return
     await callback.answer()
     await callback.message.answer(f"Testni boshlash: {quiz_id}")
+
+
+# Fayl uchun ENG OXIRGI handler bo'lishi shart: undan oldingi holat filtrlari
+# (ro'yxatdan o'tish, AI tavsifi, davomiylik) o'z navbatini oladi.
+@router.message(F.document)
+async def receive_any_pdf(message: Message, state: FSMContext, bot: Bot):
+    """Chatga tashlangan har qanday PDF test yaratishni boshlaydi.
+
+    Avval bu faqat "Test yaratish -> PDF" tugmasidan keyin ishlardi. Boshqa
+    paytda yuborilgan fayl hech qanday handlerga tushmas, bot jim qolar va
+    foydalanuvchi uni ishlamayapti deb o'ylardi.
+    """
+    document = message.document
+    if document is None:
+        return
+
+    if not _is_pdf(document):
+        await message.answer(
+            "Men faqat PDF fayldan test tuza olaman.\n"
+            "Faylni PDF ko'rinishida yuboring."
+        )
+        return
+
+    # Yarim qolgan boshqa oqim bo'lsa, PDF uni almashtiradi: foydalanuvchi
+    # faylni tashlagan ekan, u aynan shundan test kutyapti.
+    await state.clear()
+    await _start_pdf_quiz(message, bot, document)

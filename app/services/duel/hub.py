@@ -8,14 +8,15 @@ being played, which ``DuelStore.close_stale`` then scores from what was saved.
 
 import asyncio
 import logging
+import random
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, Callable, Protocol
+from typing import Any, Awaitable, Callable, Protocol
 
 from app.core.config import settings
 from app.models.duel import DuelEndReason
-from app.services.duel import rules
+from app.services.duel import bots, rules
 from app.utils.datetime import utc_now
 
 logger = logging.getLogger(__name__)
@@ -73,9 +74,13 @@ def _iso(at: datetime) -> str:
 class DuelHub:
     """One per process. Every public method is called from a socket handler."""
 
-    def __init__(self, store, clock: Callable[[], datetime] = utc_now):
+    def __init__(self, store, clock: Callable[[], datetime] = utc_now, rng: random.Random | None = None,
+                 bot_sleep: Callable[[float], Awaitable[None]] = asyncio.sleep):
         self.store = store
         self.clock = clock
+        self.rng = rng or random.Random()
+        #: How a bot waits, for the 70 s alone and between its answers; tests skip it.
+        self.bot_sleep = bot_sleep
         self.sockets: dict[int, Socket] = {}
         self.queues: dict[str, list[int]] = defaultdict(list)
         self.queued_subject: dict[int, str] = {}
@@ -84,6 +89,13 @@ class DuelHub:
         #: When each subject's next pick runs, and the task that runs it.
         self.pick_at: dict[str, datetime] = {}
         self.pick_tasks: dict[str, asyncio.Task] = {}
+        #: When each queued player joined, and the task that gives them a bot.
+        self.queued_at: dict[int, datetime] = {}
+        self.bot_tasks: dict[int, asyncio.Task] = {}
+        #: The stand-in accounts, loaded (and created if missing) on first need.
+        self._bots: list[int] | None = None
+        #: Bots on show in someone's queue list, by the player who sees them.
+        self.bots_shown: dict[int, int] = {}
         self.duels: dict[int, LiveDuel] = {}
         self.duel_of: dict[int, int] = {}
         self._match_lock = asyncio.Lock()
@@ -159,6 +171,10 @@ class DuelHub:
         """Drops the player's queue place; returns the subject they left."""
         subject = self.queued_subject.pop(user_id, None)
         self.queue_cards.pop(user_id, None)
+        self.queued_at.pop(user_id, None)
+        task = self.bot_tasks.pop(user_id, None)
+        if task is not None and task is not asyncio.current_task():
+            task.cancel()
         if subject is not None and user_id in self.queues[subject]:
             self.queues[subject].remove(user_id)
         return subject
@@ -217,6 +233,8 @@ class DuelHub:
             self.queue_cards[user_id] = cards.get(user_id, {"user_id": user_id})
             self.queues[subject].append(user_id)
             self.queued_subject[user_id] = subject
+            self.queued_at[user_id] = self.clock()
+            self.bot_tasks[user_id] = asyncio.create_task(self._bot_fallback(user_id))
             if len(self.queues[subject]) >= 2 and subject not in self.pick_at:
                 self._schedule_pick(subject)
             await self.send(user_id, "queue:joined", self._queue_view(subject, user_id))
@@ -258,6 +276,108 @@ class DuelHub:
         except Exception:
             logger.exception("duel: the pick in %s failed", subject)
 
+    # -- the stand-in opponent ---------------------------------------------
+    async def _bot_fallback(self, user_id: int) -> None:
+        """After ``DUEL_BOT_AFTER_SEC`` alone in a queue, matches the player with a bot.
+
+        A pick about to pair the queue goes first; whoever it leaves alone
+        meets a bot straight after.
+        """
+        try:
+            joined = self.queued_at.get(user_id)
+            if joined is None:
+                return
+            due = joined + timedelta(seconds=settings.DUEL_BOT_AFTER_SEC)
+            await self.bot_sleep(max(0.0, (due - self.clock()).total_seconds()))
+            bot_id: int | None = None
+            while True:
+                async with self._match_lock:
+                    subject = self.queued_subject.get(user_id)
+                    if subject is None or user_id not in self.sockets:
+                        return
+                    if subject in self.pick_at:
+                        bot_id = None
+                    elif bot_id is None:
+                        # Arrives the way a person does: a card in the list,
+                        # then the pick a few seconds later.
+                        bot_id = await self._choose_bot(user_id)
+                        if bot_id is None:
+                            return
+                        self.bots_shown[bot_id] = user_id
+                        await self._show_bot(subject, user_id, bot_id)
+                    elif bot_id not in self.duel_of:
+                        self._leave_queue(user_id)
+                        await self._match(subject, user_id, bot_id, bot_id=bot_id)
+                        await self._after_leave(subject)
+                        return
+                    else:
+                        bot_id = None
+                await self.bot_sleep(settings.DUEL_PICK_SEC if bot_id is not None else 1)
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            logger.exception("duel: could not give user %s a bot", user_id)
+        finally:
+            for bot, viewer in list(self.bots_shown.items()):
+                if viewer == user_id:
+                    self.bots_shown.pop(bot, None)
+            if self.bot_tasks.get(user_id) is asyncio.current_task():
+                self.bot_tasks.pop(user_id, None)
+
+    async def _show_bot(self, subject: str, user_id: int, bot_id: int) -> None:
+        """Shows the bot in the player's queue list with the pick's countdown."""
+        card = (await self.store.player_cards([bot_id])).get(bot_id, {"user_id": bot_id})
+        view = self._queue_view(subject, user_id)
+        view["candidates"] = [card] + view["candidates"]
+        view["waiting"] += 1
+        view["pick_at"] = _iso(self.clock() + timedelta(seconds=settings.DUEL_PICK_SEC))
+        await self.send(user_id, "queue:waiting", view)
+
+    async def _choose_bot(self, user_id: int) -> int | None:
+        """A free bot the player has not just met, else any free one."""
+        if self._bots is None:
+            self._bots = await self.store.bot_ids(settings.DUEL_BOTS)
+        free = [b for b in self._bots if b not in self.duel_of and b not in self.bots_shown]
+        if not free:
+            return None
+        recent = set(await self.store.recent_opponents(user_id, 6))
+        fresh = [b for b in free if b not in recent]
+        return self.rng.choice(fresh or free)
+
+    async def _play_bot(self, duel: LiveDuel, bot_id: int) -> None:
+        """Answers the bot's side in order, at a pupil's pace, about as well as the student."""
+        try:
+            student = duel.other(bot_id)
+            answered, right, pace = await self.store.answer_profile(student.user_id)
+            style = bots.style_for(right / answered if answered else None, pace, answered, self.rng)
+            await self._sleep_until(duel.starts_at)
+            me = duel.player(bot_id)
+            last: bool | None = None
+            count = len(duel.questions)
+            for position in range(1, count + 1):
+                if duel.over:
+                    return
+                question = duel.questions[position - 1]
+                left = (duel.ends_at - self.clock()).total_seconds()
+                delay = bots.answer_delay(question, style, self.rng)
+                delay = bots.fit_to_clock(bots.hurry(delay, student.done), left, count - position + 1)
+                await self.bot_sleep(delay)
+                if duel.over:
+                    return
+                key = duel.keys[question["id"]]
+                chance = bots.chance_right(style, last, me.progress.score - student.progress.score)
+                option = bots.pick_option([o["label"] for o in question["options"]], key,
+                                          self.rng.random() < chance, self.rng)
+                await self.answer(bot_id, duel.id, position, option)
+                last = option == key
+                sticker = bots.reaction(me.progress.streak, last, me.done, self.rng)
+                if sticker:
+                    await self.react(bot_id, duel.id, sticker)
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            logger.exception("duel: the bot in duel %s stopped", duel.id)
+
     async def _pair_counts(self, user_id: int, waiting: list[int]) -> dict[int, int]:
         """How many of the player's latest duels in a row were against each waiting player."""
         if not waiting:
@@ -274,7 +394,7 @@ class DuelHub:
             counts[first] = run
         return counts
 
-    async def _match(self, subject: str, a_id: int, b_id: int) -> None:
+    async def _match(self, subject: str, a_id: int, b_id: int, bot_id: int | None = None) -> None:
         now = self.clock()
         starts_at = now + timedelta(seconds=settings.DUEL_COUNTDOWN_SEC)
         ends_at = starts_at + timedelta(seconds=settings.DUEL_SECONDS)
@@ -293,6 +413,8 @@ class DuelHub:
         for uid in (a_id, b_id):
             await self.send(uid, "duel:matched", self._intro(duel, uid))
         duel.tasks.append(asyncio.create_task(self._run(duel)))
+        if bot_id is not None:
+            duel.tasks.append(asyncio.create_task(self._play_bot(duel, bot_id)))
 
     def _intro(self, duel: LiveDuel, user_id: int) -> dict:
         other = duel.other(user_id).user_id

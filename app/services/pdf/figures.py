@@ -60,9 +60,13 @@ FAINT_LEVEL = 0.65
 REPEAT_SHARE = 0.5
 
 #: Model savoli bilan geometrik oraliq gapi shundan ko'p mos kelsa, bir xil
-#: savol deb hisoblanadi. O'lchov simmetrik (Dice), shuning uchun uzun bloklar
-#: qisqa savolni "o'z ichiga olib" yutib yubormaydi.
-MATCH_THRESHOLD = 0.5
+#: savol deb hisoblanadi.
+MATCH_THRESHOLD = 0.7
+
+#: Eng yaqin nomzod ikkinchisidan shuncha ajralib turishi shart. Aynan shu
+#: talab tasodifiy mosliklarni to'sadi: umumiy so'zlar bilan to'lgan savol
+#: bir nechta blokka barobar mos tushadi va hech biriga ulanmaydi.
+SCORE_MARGIN = 0.2
 
 #: Shundan ko'p ma'noli so'zi bor savolni oddiy ostona bilan ulash mumkin.
 MIN_MATCH_TOKENS = 4
@@ -418,7 +422,16 @@ def _owner(spans: list[_Span], page_number: int, column: int, centre_y: float):
         position = next(
             index for index, span in enumerate(spans) if span is first
         )
-        return spans[position - 1] if position else None
+        previous = spans[position - 1] if position else None
+
+        # Ikki xil holat bir xil ko'rinadi, lekin egasi har xil:
+        #   * savol matni ustun oshib ketgan -- rasm o'sha savolniki, va u
+        #     doim SHU betda boshlangan;
+        #   * bir nechta savolga umumiy shart (matn + chizma), savollar esa
+        #     pastda -- bunda oldingi savol oldingi betda qolgan.
+        if previous is not None and previous.page == page_number:
+            return previous
+        return first
 
     return None
 
@@ -542,11 +555,19 @@ def _statement(text: str) -> str:
 
 
 def _score(question_tokens: set[str], block_tokens: set[str]) -> float:
-    """Dice koeffitsienti: ikki tomonlama o'xshashlik."""
-    total = len(question_tokens) + len(block_tokens)
-    if not total:
+    """Qisqaroq tomon ikkinchisining ichiga qanchalik singganini o'lchaydi.
+
+    Ikki tomon uzunligi juda farq qilishi mumkin: model bir nechta savolga
+    umumiy shartni har bir savolga qo'shib yozadi, PDF oraliqda esa faqat
+    savolning o'zi turadi. Simmetrik o'lchov bunday juftlikni past baholab,
+    to'g'ri mosni rad etadi -- shuning uchun kichik tomonning qamrab
+    olinishi qaraladi. Tasodifiy yuqori bahodan esa raqib bilan farq
+    (SCORE_MARGIN) himoya qiladi.
+    """
+    smaller = min(len(question_tokens), len(block_tokens))
+    if not smaller:
         return 0.0
-    return 2 * len(question_tokens & block_tokens) / total
+    return len(question_tokens & block_tokens) / smaller
 
 
 def match_figures(
@@ -562,42 +583,55 @@ def match_figures(
     if not blocks or not questions:
         return {}
 
-    prepared = [(block, _tokens(_statement(block.text))) for block in blocks]
-    used: set[int] = set()
-    matched: dict[int, list[str]] = {}
+    prepared = [_tokens(_statement(block.text)) for block in blocks]
+    asked = [_tokens(str(question.get("question", ""))) for question in questions]
 
-    for position, question in enumerate(questions):
-        tokens = _tokens(str(question.get("question", "")))
-        if len(tokens) < MIN_SHORT_TOKENS:
-            continue
+    # Barcha juftliklar bir martada baholanadi: biriktirish ikki tomonlama
+    # bo'lishi kerak. Savollarni navbat bilan ko'rib chiqsak, "Hosil bo'lgan
+    # yangi jismning sirtini toping" o'zidan keyingi "...hajmini toping" dan
+    # oldin kelib, rasmni tortib olardi.
+    pairs = sorted(
+        (
+            (_score(asked[q], prepared[b]), q, b)
+            for q in range(len(questions))
+            for b in range(len(blocks))
+            if len(asked[q]) >= MIN_SHORT_TOKENS
+        ),
+        reverse=True,
+    )
 
-        scored = sorted(
+    def rival(score: float, question_index: int, block_index: int) -> float:
+        """Shu juftlikka eng yaqin raqib: bir xil savol yoki bir xil blok."""
+        return max(
             (
-                (_score(tokens, block_tokens), index)
-                for index, (_, block_tokens) in enumerate(prepared)
-                if index not in used
+                other
+                for other, q, b in pairs
+                if (q == question_index) != (b == block_index)
             ),
-            reverse=True,
+            default=0.0,
         )
-        if not scored:
+
+    matched: dict[int, list[str]] = {}
+    taken_blocks: set[int] = set()
+
+    for score, question_index, block_index in pairs:
+        if question_index in matched or block_index in taken_blocks:
             continue
 
-        best_score, best_index = scored[0]
-        runner_up = scored[1][0] if len(scored) > 1 else 0.0
+        tokens = asked[question_index]
+        threshold = (
+            MATCH_THRESHOLD if len(tokens) >= MIN_MATCH_TOKENS else SHORT_THRESHOLD
+        )
+        margin = SCORE_MARGIN if len(tokens) >= MIN_MATCH_TOKENS else SHORT_MARGIN
 
-        if len(tokens) >= MIN_MATCH_TOKENS:
-            convincing = best_score >= MATCH_THRESHOLD
-        else:
-            # Qisqa savolda tasodifiy moslik ehtimoli yuqori, shuning uchun
-            # u ikkinchi nomzoddan aniq ajralib turishi kerak.
-            convincing = (
-                best_score >= SHORT_THRESHOLD
-                and best_score - runner_up >= SHORT_MARGIN
-            )
+        if score < threshold:
+            break  # qolganlari bundan ham past
 
-        if convincing:
-            used.add(best_index)
-            matched[position] = list(prepared[best_index][0].paths)
+        if score - rival(score, question_index, block_index) < margin:
+            continue  # ikkinchi nomzoddan ajralib turmayapti
+
+        matched[question_index] = list(blocks[block_index].paths)
+        taken_blocks.add(block_index)
 
     logger.info(
         "Rasmli savollar: %d tadan %d tasi model javobiga ulandi",

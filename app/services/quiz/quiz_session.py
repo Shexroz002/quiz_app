@@ -715,6 +715,10 @@ class QuizSessionService:
 
         questions = await self.question_repo.list_with_details(quiz_session.quiz_id, user_id)
         current_participant = await self.participant_repo.get_by_session_user(session_id, user_id)
+        # Savollar soni testning xossasi, so'rovchiniki emas. `list_with_details`
+        # faqat so'rovchining o'z testidagi savollarni qaytaradi, shuning uchun
+        # xonaga qo'shilgan o'quvchi "0 ta savol" ko'rardi.
+        questions_count = await self.quiz_repo.quiz_question_count(quiz_session.quiz_id)
         result = {
             "session_id": quiz_session.id,
             "quiz_id": quiz_session.quiz_id,
@@ -724,7 +728,7 @@ class QuizSessionService:
             "join_code": quiz_session.join_code,
             "host_id": quiz_session.host_id,
             "session_type": quiz_session.session_type,
-            "questions_count": len(questions),
+            "questions_count": questions_count,
             "status": quiz_session.status,
             "started_at": quiz_session.started_at,
             "deadline_at": quiz_session.deadline_at,

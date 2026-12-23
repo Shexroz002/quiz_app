@@ -10,6 +10,8 @@ import fitz
 
 from app.services.pdf.figures import (
     _clip_rect,
+    _owner,
+    _Span,
     _cluster,
     _dominant_separator,
     _overlaps,
@@ -105,6 +107,49 @@ class ClusterTests(TestCase):
         self.assertEqual(_cluster([]), [])
 
 
+class OwnerTests(TestCase):
+    """Savollardan yuqorida turgan rasm kimniki."""
+
+    @staticmethod
+    def _span(page, column, number, top, bottom):
+        return _Span(page=page, column=column, number=number, top=top,
+                     bottom=bottom, rect=fitz.Rect(0, top, 300, bottom))
+
+    def test_a_figure_above_a_column_belongs_to_the_overflowing_question(self):
+        """Savol matni ustun oshib ketgan: rasm o'sha savolniki."""
+        spans = [
+            self._span(page=1, column=0, number=8, top=700, bottom=820),
+            self._span(page=1, column=1, number=9, top=300, bottom=500),
+        ]
+
+        owner = _owner(spans, page_number=1, column=1, centre_y=120)
+
+        self.assertEqual(owner.number, 8)
+
+    def test_a_figure_opening_a_page_belongs_to_the_question_below_it(self):
+        """Bir nechta savolga umumiy shart: avval chizma, keyin savollar."""
+        spans = [
+            self._span(page=1, column=0, number=32, top=700, bottom=820),
+            self._span(page=2, column=0, number=33, top=400, bottom=500),
+        ]
+
+        owner = _owner(spans, page_number=2, column=0, centre_y=200)
+
+        self.assertEqual(owner.number, 33)
+
+    def test_a_figure_inside_a_question_belongs_to_it(self):
+        spans = [self._span(page=1, column=0, number=5, top=100, bottom=400)]
+
+        owner = _owner(spans, page_number=1, column=0, centre_y=250)
+
+        self.assertEqual(owner.number, 5)
+
+    def test_a_column_without_questions_has_no_owner(self):
+        spans = [self._span(page=1, column=0, number=5, top=100, bottom=400)]
+
+        self.assertIsNone(_owner(spans, page_number=1, column=3, centre_y=250))
+
+
 class ClipTests(TestCase):
     """Kesish chegarasi chizmaning o'ziga kirib ketmasligi kerak."""
 
@@ -196,6 +241,41 @@ class TextMatchTests(TestCase):
             {0: ["zarra.png"], 1: ["reostat.png"]},
         )
 
+    def test_a_shared_stem_question_still_finds_its_figure(self):
+        """Model bir nechta savolga umumiy shartni har biriga qo'shib yozadi,
+        PDF oraliqda esa faqat savolning o'zi turadi -- uzunliklar keskin
+        farq qilsa ham moslik topilishi kerak."""
+        blocks = [
+            FigureBlock(page=11, number=33,
+                        text="33. Hosil bo'lgan yangi jismning hajmini "
+                             "(cm3) toping. A) 72",
+                        paths=("shar.png",)),
+        ]
+        questions = [{
+            "id": 33,
+            "question": "Radiusi 3 cm shar yo'nilishi natijasida pastki qismi "
+                        "yarim shar, yuqori qismi konus shaklidagi yangi jism "
+                        "hosil qilindi. Konusning balandligi shar radiusiga "
+                        "teng. Hosil bo'lgan yangi jismning hajmini toping.",
+        }]
+
+        self.assertEqual(match_figures(blocks, questions), {0: ["shar.png"]})
+
+    def test_a_sibling_question_does_not_steal_the_figure(self):
+        """Yonma-yon savollar deyarli bir xil so'zlardan iborat bo'lsa,
+        taxmin qilmaymiz."""
+        blocks = [
+            FigureBlock(page=11, number=33,
+                        text="33. Hosil bo'lgan yangi jismning hajmini toping.",
+                        paths=("shar.png",)),
+        ]
+        questions = [
+            {"id": 34, "question": "Hosil bo'lgan yangi jismning sirtini toping"},
+            {"id": 35, "question": "Hosil bo'lgan yangi jismning nisbatini top"},
+        ]
+
+        self.assertEqual(match_figures(blocks, questions), {})
+
     def test_a_short_question_with_a_clear_winner_is_matched(self):
         """Formulalar matnga chiqmaydi, shuning uchun "vektorning uzunligini
         toping" dan ikki so'z qoladi -- lekin moslik shubhasiz bo'lsa, rasm
@@ -242,7 +322,8 @@ class TextMatchTests(TestCase):
             {},
         )
 
-    def test_one_block_is_never_given_to_two_questions(self):
+    def test_two_identical_questions_leave_the_figure_unassigned(self):
+        """Qaysi biriniki ekanini bilib bo'lmasa, taxmin qilmaymiz."""
         blocks = [FigureBlock(page=1, number=4, text="4. Zaryadli zarra magnit "
                                                      "maydonda aylanmoqda? A) 1",
                               paths=("zarra.png",))]
@@ -251,9 +332,22 @@ class TextMatchTests(TestCase):
             {"id": 2, "question": "Zaryadli zarra magnit maydonda aylanmoqda?"},
         ]
 
+        self.assertEqual(match_figures(blocks, questions), {})
+
+    def test_one_block_is_never_used_twice(self):
+        blocks = [FigureBlock(page=1, number=4,
+                              text="4. Zaryadli zarra magnit maydonda "
+                                   "aylanmoqda? A) 1",
+                              paths=("zarra.png",))]
+        questions = [
+            {"id": 1, "question": "Zaryadli zarra magnit maydonda aylanmoqda"},
+            {"id": 2, "question": "Reostat surgichi o'ngga surilsa ampermetr"},
+        ]
+
         matched = match_figures(blocks, questions)
 
         self.assertEqual(list(matched), [0])
+        self.assertEqual(sum(len(paths) for paths in matched.values()), 1)
 
 
 class ExtractionTests(TestCase):

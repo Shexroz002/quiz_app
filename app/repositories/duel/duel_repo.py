@@ -7,6 +7,7 @@ from sqlalchemy.orm import selectinload
 from app.utils.datetime import utc_now
 
 from app.models import Option, Question, Quiz, Subject, User, UserSubject
+from app.models.account.user import UserType
 from app.models.duel import Duel, DuelAnswer, DuelEndReason, DuelStatus
 
 
@@ -202,3 +203,45 @@ class DuelRepository:
             mark = "d" if winner_id is None else ("w" if winner_id == user_id else "l")
             records.setdefault(subject, []).append(mark)
         return records
+
+    # -- the stand-in players ----------------------------------------------
+    async def bot_ids(self) -> list[int]:
+        """Every bot account, oldest first."""
+        result = await self.db.execute(select(User.id).where(User.is_bot.is_(True)).order_by(User.id))
+        return list(result.scalars().all())
+
+    async def taken_usernames(self, names: list[str]) -> set[str]:
+        result = await self.db.execute(select(User.username).where(User.username.in_(names)))
+        return set(result.scalars().all())
+
+    async def add_bot(self, *, username: str, first_name: str, last_name: str, school_name: str,
+                      education_level, password_hash: str) -> User:
+        user = User(username=username, first_name=first_name, last_name=last_name, school_name=school_name,
+                    education_level=education_level, password_hash=password_hash, is_bot=True,
+                    is_active=True, role=UserType.schoolboy)
+        self.db.add(user)
+        await self.db.flush()
+        return user
+
+    async def answer_profile(self, user_id: int, limit: int = 200) -> tuple[int, int, float | None]:
+        """(answers, right ones, median seconds between answers) over the latest ``limit``.
+
+        Gaps over two minutes are left out: that is a phone put down, not thinking.
+        """
+        latest = (
+            select(DuelAnswer.duel_id, DuelAnswer.position, DuelAnswer.is_correct, DuelAnswer.answered_at)
+            .where(DuelAnswer.user_id == user_id)
+            .order_by(DuelAnswer.answered_at.desc())
+            .limit(limit)
+            .subquery()
+        )
+        gap = func.extract(
+            "epoch",
+            latest.c.answered_at
+            - func.lag(latest.c.answered_at).over(partition_by=latest.c.duel_id, order_by=latest.c.position),
+        ).label("gap")
+        rows = (await self.db.execute(select(latest.c.is_correct, gap))).all()
+        right = sum(1 for correct, _ in rows if correct)
+        gaps = sorted(float(g) for _, g in rows if g is not None and 0 < float(g) <= 120)
+        median = gaps[len(gaps) // 2] if gaps else None
+        return len(rows), right, median

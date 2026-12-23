@@ -40,6 +40,7 @@ async def _remind() -> int:
     now = utc_now()
     day_start = now - timedelta(hours=24)
     sent = 0
+    created = []
 
     async with CeleryAsyncSessionLocal() as db:
         repo = MistakeRepository(db)
@@ -55,7 +56,7 @@ async def _remind() -> int:
             if count <= 0:
                 continue
 
-            await service.create_notification(
+            notification = await service.create_notification(
                 NotificationCreateSchema(
                     recipient_id=user_id,
                     type=NotificationType.TEST_REMINDER,
@@ -69,9 +70,17 @@ async def _remind() -> int:
                 # go nowhere. The row itself is what they see on opening it.
                 deliver=False,
             )
+            created.append(notification)
             sent += 1
 
         await db.commit()
+
+    # The phone, though, can be reached: each reminder also goes out as a push.
+    # Imported here: the push module imports the Celery app, which imports this one.
+    from app.services.notification.push import queue_push
+
+    for notification in created:
+        queue_push(notification)
 
     return sent
 

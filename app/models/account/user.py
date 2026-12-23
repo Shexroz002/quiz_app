@@ -1,6 +1,6 @@
 import enum
 from datetime import datetime
-from sqlalchemy import Column, String, Boolean, DateTime, Enum as SqlEnum
+from sqlalchemy import Column, String, Boolean, DateTime, Enum as SqlEnum, false
 from sqlalchemy.orm import relationship, Mapped, mapped_column
 from app.models.base import BaseModel
 
@@ -59,6 +59,9 @@ class User(BaseModel):
     is_active = Column(Boolean, default=True)
     is_verified = Column(Boolean, default=False)  # after email/phone verification
     is_superuser = Column(Boolean, default=False)  # admin user
+    # A Bellashuv stand-in the server plays when no real opponent comes. It
+    # cannot sign in and is hidden from search, contacts and chat.
+    is_bot = Column(Boolean, nullable=False, default=False, server_default=false())
 
     # User role
     role: Mapped[UserType] = mapped_column(SqlEnum(UserType, name="usertype"), nullable=True,

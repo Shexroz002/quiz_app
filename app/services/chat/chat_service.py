@@ -1,10 +1,12 @@
 from fastapi import HTTPException, status, Depends
 from motor.motor_asyncio import AsyncIOMotorDatabase
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database.base import get_db
 from app.core.database.mongodb import MongoDep
 from app.core.database.redis import redis_client
+from app.models.account.user import User
 from app.models.chat.chat_members import ChatMemberRole
 from app.models.chat.chats import ChatType
 from app.repositories.chat.chat_repo import ChatRepository
@@ -45,8 +47,12 @@ class ChatService:
             role=ChatMemberRole.ADMIN,
         )
 
+        # Bellashuv bots are left out: they would sit silent in the group.
+        bots = set((await self.db.execute(
+            select(User.id).where(User.id.in_(data.member_ids), User.is_bot.is_(True))
+        )).scalars().all()) if data.member_ids else set()
         for user_id in data.member_ids:
-            if user_id == owner_id:
+            if user_id == owner_id or user_id in bots:
                 continue
             await self.repo.add_member(
                 chat_id=chat.id,
@@ -67,6 +73,14 @@ class ChatService:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="O'zingiz bilan chat ocholmaysiz",
+            )
+
+        # A Bellashuv bot never answers; a chat with it would give it away.
+        target = await self.db.get(User, data.target_user_id)
+        if target is None or target.is_bot:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Foydalanuvchi topilmadi",
             )
 
         key = _make_direct_key(current_user_id, data.target_user_id)
