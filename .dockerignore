@@ -16,11 +16,6 @@ venv
 .pytest_cache
 .mypy_cache
 
-# Installed inside the image by the webapp build stage.
-app/bot/webapp/node_modules
-app/bot/webapp/dist
-app/bot/webapp/test-results
-
 # Runtime state: media is a mounted volume, the schedule is rebuilt on start.
 media
 celerybeat-schedule

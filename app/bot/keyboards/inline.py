@@ -203,9 +203,9 @@ def _webapp_base():
         except OSError:
             tunnel_urls = []
         if tunnel_urls:
-            webapp_base_url = f"{tunnel_urls[-1]}/bot/webapp/"
+            webapp_base_url = f"{tunnel_urls[-1]}/"
 
-    url = urlsplit(webapp_base_url or f"{settings.BASE_URL.rstrip('/')}/bot/webapp/")
+    url = urlsplit(webapp_base_url or "")
     if url.scheme != "https":
         raise ValueError("HTTPS Web App URL is not available")
     return url
@@ -222,7 +222,7 @@ def webapp_url(**params: str | int | None) -> str:
 
 
 def guide_url() -> str:
-    """The static how-it-works page, shipped next to the Mini App bundle."""
+    """The static how-it-works page; lives in the web frontend's `public/`."""
     url = _webapp_base()
     base_path = url.path if url.path.endswith("/") else f"{url.path}/"
     return urlunsplit(url._replace(path=f"{base_path}{GUIDE_PAGE}", query=""))

@@ -18,8 +18,8 @@ class GuideUrlTests(TestCase):
             self.assertEqual(guide_url(), f"https://app.myedunova.uz/{GUIDE_PAGE}")
 
     def test_a_base_path_is_kept(self):
-        with settings_with("https://x.trycloudflare.com/bot/webapp/"):
-            self.assertEqual(guide_url(), f"https://x.trycloudflare.com/bot/webapp/{GUIDE_PAGE}")
+        with settings_with("https://x.trycloudflare.com/sub/"):
+            self.assertEqual(guide_url(), f"https://x.trycloudflare.com/sub/{GUIDE_PAGE}")
 
     def test_query_parameters_of_the_base_are_dropped(self):
         with settings_with("https://app.myedunova.uz/?v=2"):
@@ -31,6 +31,19 @@ class GuideUrlTests(TestCase):
             log.read_text.side_effect = OSError
             with self.assertRaises(ValueError):
                 guide_url()
+
+    def test_the_api_address_is_never_used_as_the_mini_app(self):
+        with patch("app.bot.keyboards.inline.settings", SimpleNamespace(
+            TELEGRAM_WEBAPP_URL=None, BASE_URL="https://api.myedunova.uz"
+        )), patch("app.bot.keyboards.inline._TUNNEL_LOG") as log:
+            log.read_text.side_effect = OSError
+            with self.assertRaises(ValueError):
+                guide_url()
+
+    def test_a_quick_tunnel_serves_the_frontend_from_its_root(self):
+        with settings_with(None), patch("app.bot.keyboards.inline._TUNNEL_LOG") as log:
+            log.read_text.return_value = "https://a-b.trycloudflare.com"
+            self.assertEqual(guide_url(), f"https://a-b.trycloudflare.com/{GUIDE_PAGE}")
 
 
 class MenuButtonTests(TestCase):
@@ -84,16 +97,3 @@ class GuideMessageTests(IsolatedAsyncioTestCase):
 
         self.assertIsNone(message.answer.await_args.kwargs.get("reply_markup"))
         self.assertIn("mavjud emas", message.answer.await_args.args[0])
-
-
-class GuidePageTests(TestCase):
-    """Tugma ochadigan fayl haqiqatan ham bundle ichida bo'lishi kerak."""
-
-    def test_the_page_ships_with_the_mini_app(self):
-        from pathlib import Path
-
-        page = Path("app/bot/webapp/public") / GUIDE_PAGE
-        self.assertTrue(page.is_file(), f"{page} topilmadi")
-        html = page.read_text()
-        self.assertIn("<!doctype html>", html)
-        self.assertIn("EduNova bot qo'llanmasi", html)

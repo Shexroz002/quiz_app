@@ -6,7 +6,7 @@ bog'langan.
 
 ```
 Internet ──TLS──> nginx (host) ──HTTP──> 127.0.0.1:8000  quiz_back    (API + WebSocket + /media)
-                               └─HTTP──> 127.0.0.1:8080  quiz_webapp  (Mini App statik)
+                               └─fayl──> /var/www/myedunova.uz        (veb va Mini App)
 ```
 
 Misol domenlar (o'zingiznikiga almashtiring):
@@ -14,7 +14,8 @@ Misol domenlar (o'zingiznikiga almashtiring):
 | Domen | Nima |
 |---|---|
 | `api.myedunova.uz` | API, WebSocket, `/media` |
-| `app.myedunova.uz` | Telegram Mini App |
+| `myedunova.uz` | Veb frontend va Telegram Mini App (bitta build, 11-bo'lim) |
+| `app.myedunova.uz` | Eski Mini App manzili — `myedunova.uz` ga yo'naltiradi |
 
 ---
 
@@ -118,13 +119,13 @@ cd /srv/quiz_app
 nano .env
 ```
 
-Domenga bog'liq uchta qiymat eng muhimi:
+Domenga bog'liq ikkita qiymat eng muhimi:
 
 ```bash
 # --- domenlar ---
 BASE_URL=https://api.myedunova.uz
-TELEGRAM_WEBAPP_URL=https://app.myedunova.uz/
-VITE_API_BASE_URL=https://api.myedunova.uz
+# asosiy sayt; o'tkazish tartibi 11.9 da
+TELEGRAM_WEBAPP_URL=https://myedunova.uz/
 
 # --- Postgres ---
 POSTGRES_USER=quiz
@@ -164,10 +165,6 @@ chmod 600 .env
 
 Hostnomlar (`quiz-db`, `quiz-redis`, `quiz-mongo`) — compose tarmog'idagi servis
 nomlari, `localhost` emas.
-
-**Diqqat:** `VITE_API_BASE_URL` Mini App bundle'iga **build paytida** kiritiladi.
-Uni keyin o'zgartirsangiz, `quiz_webapp` ni qayta **build** qilish kerak, restart
-yetarli emas.
 
 ---
 
@@ -270,7 +267,10 @@ server {
 EOF
 ```
 
-### Mini App sayti
+### Eski Mini App manzili
+
+Chatlarda yuborilgan tugmalar `app.myedunova.uz` ga qaraydi va o'zgarmaydi, shuning
+uchun bu domen, sertifikati va yo'naltirish **o'chirilmaydi**.
 
 ```bash
 sudo tee /etc/nginx/sites-available/app.myedunova.uz >/dev/null <<'EOF'
@@ -279,11 +279,8 @@ server {
     server_name app.myedunova.uz;
 
     location / {
-        proxy_pass http://127.0.0.1:8080;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        add_header Cache-Control "no-store" always;
+        return 302 https://myedunova.uz$request_uri;
     }
 }
 EOF
@@ -320,13 +317,8 @@ curl -s https://api.myedunova.uz/ | jq .
 # 2. HTTPS majburiymi
 curl -sI http://api.myedunova.uz/ | head -1        # 301
 
-# 3. Mini App
-curl -s https://app.myedunova.uz/ | grep -o '/assets/[^"]*\.js' | head -1
-curl -sI https://app.myedunova.uz/qandaydir/yolak | head -1   # 200 (SPA fallback)
-
-# 4. Bundle backendni to'g'ri ko'rsatyaptimi
-curl -s "https://app.myedunova.uz$(curl -s https://app.myedunova.uz/ \
-  | grep -o '/assets/index-[^\"]*\.js' | head -1)" | grep -o 'https://api\.myedunova\.uz' | head -1
+# 3. Eski Mini App manzili (asosiy sayt 11.6 da tekshiriladi)
+curl -sI "https://app.myedunova.uz/?quiz_id=1" | grep -i '^location'   # https://myedunova.uz/?quiz_id=1
 
 # 5. WebSocket. Tokensiz 403 qaytadi va bu TO'G'RI: so'rov ilovagacha yetgan,
 #    ilova esa avtorizatsiya yo'qligi uchun rad etgan. 502/504 bo'lsa — nginx
@@ -369,11 +361,7 @@ docker compose up -d
 docker compose exec quiz_back alembic upgrade head
 ```
 
-Faqat Mini App o'zgargan bo'lsa:
-
-```bash
-docker compose build quiz_webapp && docker compose up -d quiz_webapp
-```
+Mini App — bu veb frontend, u alohida yangilanadi (11.7).
 
 Orqaga qaytarish:
 
@@ -449,8 +437,8 @@ broadcast'larini Redis orqali o'tkazish kerak.
 
 | Belgi | Sabab | Yechim |
 |---|---|---|
-| Mini App tugmasi chiqmaydi | `TELEGRAM_WEBAPP_URL` bo'sh yoki HTTPS emas | `.env` ni to'g'rilang, `quiz_bot` va `quiz_celery` ni restart qiling |
-| Mini App ochiladi, lekin "So'rov bajarilmadi" | `VITE_API_BASE_URL` noto'g'ri yoki CORS | Bundle ichini 6-bo'limdagi 4-buyruq bilan tekshiring; kerak bo'lsa `quiz_webapp` ni qayta **build** qiling |
+| Mini App tugmasi chiqmaydi | `TELEGRAM_WEBAPP_URL` bo'sh yoki HTTPS emas | `.env` ni to'g'rilang va `docker compose up -d` qiling (`restart` yangi `.env` ni o'qimaydi) |
+| Mini App ochiladi, lekin "So'rov bajarilmadi" | `VITE_API_BASE_URL` noto'g'ri yoki CORS | Frontendni 11.2 bo'yicha qayta build qilib, yuklang |
 | WebSocket 502/504 | nginx'da `/ws/` bloki yo'q yoki `upgrade.conf` qo'yilmagan | 5-bo'limni qayta bajaring, `nginx -t` |
 | WebSocket 1 daqiqada uziladi | `proxy_read_timeout` kichik | `/ws/` blokida `3600s` ekanini tekshiring |
 | Savol rasmlari ko'rinmaydi | media katalogi mos emas yoki egalik xato | `ls -ld /home/quiz_app/media` → `1000:1000` bo'lsin |
@@ -479,7 +467,7 @@ yuklanadi va nginx uni to'g'ridan-to'g'ri beradi. Serverda Node kerak emas.
 ```
 myedunova.uz       ->  /var/www/myedunova.uz   (statik fayllar, Docker'siz)
 api.myedunova.uz   ->  127.0.0.1:8000
-app.myedunova.uz   ->  127.0.0.1:8080
+app.myedunova.uz   ->  302 myedunova.uz
 ```
 
 ### 11.1 DNS
@@ -547,7 +535,9 @@ qo'shiladi.
 ```bash
 sudo mkdir -p /etc/nginx/snippets
 sudo tee /etc/nginx/snippets/myedunova-headers.conf >/dev/null <<'EOF'
-add_header X-Frame-Options "SAMEORIGIN" always;
+# X-Frame-Options emas: Telegram Web Mini App'ni iframe ichida ochadi, u esa
+# faqat o'z domenimizga ruxsat bera oladi. Boshqa saytlar baribir bloklanadi.
+add_header Content-Security-Policy "frame-ancestors 'self' https://*.telegram.org" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 EOF
@@ -635,3 +625,43 @@ Nginx'ni qayta yuklash shart emas — statik fayllar har so'rovda diskdan o'qila
 | `mixed content` | Bundle'da `http://` manzil | HTTPS ga o'tkazing va qayta build qiling |
 | Eski versiya ko'rinaveradi | `index.html` keshlangan | `location = /index.html` da `no-store` borligini tekshiring |
 | Xavfsizlik sarlavhalari yo'q | `location` o'z `add_header` i bilan meros uzilgan | Har bir blokda `include .../myedunova-headers.conf` borligini tekshiring |
+| Telegram Web'da Mini App bo'sh, telefonda esa ishlaydi | `X-Frame-Options` iframe'ni bloklayapti | 11.4 dagi snippet'ni yangilang, `nginx -t`, reload |
+
+### 11.9 Telegramni asosiy saytga o'tkazish
+
+Bot tugmalari `TELEGRAM_WEBAPP_URL` ga qaraydi. **Tartib muhim:** manzil saytdan
+oldin almashsa, o'quvchi Telegramda login sahifasini ko'radi.
+
+1. Frontendni deploy qiling (11.7) va Telegram qismi borligini tekshiring:
+
+```bash
+curl -s https://myedunova.uz/ | grep -o 'telegram-web-app.js'        # topilishi kerak
+curl -s https://myedunova.uz/qollanma.html | grep -o '<title>.*</title>'  # qo'llanma, ilova sarlavhasi emas
+```
+
+2. Serverda `/etc/nginx/snippets/myedunova-headers.conf` ni 11.4 dagi holatga
+   keltiring, so'ng:
+
+```bash
+sudo nginx -t && sudo systemctl reload nginx
+curl -sI https://myedunova.uz/ | grep -iE 'x-frame|frame-ancestors'   # faqat frame-ancestors
+```
+
+3. Serverdagi `.env` da `TELEGRAM_WEBAPP_URL=https://myedunova.uz/` qiling va
+   konteynerlarni qayta yarating (`restart` yetmaydi, u eski qiymatni saqlaydi):
+
+```bash
+# --no-deps: aks holda .env o'zgargani uchun quiz-db va quiz-mongo ham qayta yaratiladi
+docker compose up -d --no-deps quiz_back quiz_bot quiz_celery quiz_celery_beat
+docker compose exec quiz_bot printenv TELEGRAM_WEBAPP_URL
+```
+
+4. Telefonda botdan testni, savollar ro'yxatini, tahlilni va qo'llanmani oching.
+   BotFather'da Mini App yoki menyu tugmasi manzili qo'lda kiritilgan bo'lsa,
+   uni ham almashtiring: kod uni boshqarmaydi.
+
+5. Eski `quiz_webapp` konteyneri compose'dan olib tashlangan. Serverda bir marta:
+
+```bash
+docker rm -f quiz_webapp
+```

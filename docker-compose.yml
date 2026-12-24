@@ -5,12 +5,13 @@
 # over loopback and nothing here is exposed to the internet directly.
 #
 #   API      127.0.0.1:8000  ->  api.<domen>
-#   Mini App 127.0.0.1:8080  ->  webapp.<domen>
+#
+# The Mini App is the web frontend itself; it lives in its own repository and is
+# served as static files by the host nginx (docker/prod/DEPLOY.md, section 11).
 #
 # Required in .env on top of what the app already reads:
 #   BASE_URL             https://api.<domen>          (media URLs are built from it)
-#   TELEGRAM_WEBAPP_URL  https://webapp.<domen>/       (the bot's WebApp buttons)
-#   VITE_API_BASE_URL    https://api.<domen>           (baked into the Mini App bundle)
+#   TELEGRAM_WEBAPP_URL  https://<domen>/              (the bot's WebApp buttons: the main site)
 
 services:
   quiz-redis:
@@ -137,22 +138,6 @@ services:
     command: python -m app.bot.main
     volumes:
       - ${MEDIA_DIR:-/home/quiz_app/media}:/app/media
-    networks:
-      - quiz-network
-
-  # Static bundle only. VITE_API_BASE_URL is compiled in, so a change to it
-  # needs a rebuild, not a restart.
-  quiz_webapp:
-    build:
-      context: .
-      dockerfile: docker/prod/webapp.Dockerfile
-      args:
-        VITE_API_BASE_URL: ${VITE_API_BASE_URL:?VITE_API_BASE_URL .env da ko'rsatilishi kerak}
-        VITE_BASE_PATH: ${VITE_BASE_PATH:-/}
-    container_name: quiz_webapp
-    restart: always
-    ports:
-      - "127.0.0.1:8080:80"
     networks:
       - quiz-network
 
