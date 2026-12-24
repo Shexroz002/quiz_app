@@ -31,7 +31,8 @@ from app.schemas.solution.solution import (
     SolveRequestResponse,
 )
 from app.services.pdf.storage_service import StorageService
-from app.services.solution.client import SolutionClient, SolutionModelError, SolutionQuotaError
+from app.services.solution.claude_client import solution_client
+from app.services.solution.client import SolutionModelError, SolutionQuotaError
 from app.utils.datetime import utc_now
 
 #: A pending row older than this is assumed lost (worker restart) and requeued.
@@ -209,7 +210,7 @@ class SolutionService:
 
         try:
             reply = await asyncio.wait_for(
-                asyncio.to_thread(SolutionClient().recognize, image, upload.content_type),
+                asyncio.to_thread(solution_client().recognize, image, upload.content_type),
                 timeout=settings.SOLUTION_TIMEOUT_SEC,
             )
         except SolutionQuotaError:

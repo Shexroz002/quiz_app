@@ -13,7 +13,7 @@ from app.core.celery_app import celery_app
 from app.core.database.base import CeleryAsyncSessionLocal
 from app.models.solution import ExplanationStatus, SolveStatus
 from app.repositories.solution.solution_repo import SolutionRepository
-from app.services.solution.client import SolutionClient
+from app.services.solution.claude_client import solution_client
 from app.services.solution.generator import explain_bank_question, solve_problem
 
 logger = logging.getLogger(__name__)
@@ -42,7 +42,7 @@ async def _explain(question_id: int) -> str:
             "image_paths": [image.image_url for image in question.images or []],
         }
 
-    outcome = await asyncio.to_thread(explain_bank_question, SolutionClient(), **inputs)
+    outcome = await asyncio.to_thread(explain_bank_question, solution_client(), **inputs)
 
     async with CeleryAsyncSessionLocal() as db:
         repo = SolutionRepository(db)
@@ -80,7 +80,7 @@ async def _solve(request_id: int) -> str:
             return "skipped"
         subject, problem = row.subject, row.input_text
 
-    outcome = await asyncio.to_thread(solve_problem, SolutionClient(), subject=subject, problem=problem)
+    outcome = await asyncio.to_thread(solve_problem, solution_client(), subject=subject, problem=problem)
 
     async with CeleryAsyncSessionLocal() as db:
         repo = SolutionRepository(db)

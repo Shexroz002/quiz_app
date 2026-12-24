@@ -71,8 +71,10 @@ class FakeClient:
         self.replies = list(replies)
         self.calls = []
 
-    def solve(self, prompt, *, images=(), previous=None, repair=None, temperature=0.2, deadline=None):
-        self.calls.append({"prompt": prompt, "repair": repair, "temperature": temperature, "deadline": deadline})
+    def solve(self, prompt, *, images=(), previous=None, repair=None, temperature=0.2, deadline=None,
+              schema=None):
+        self.calls.append({"prompt": prompt, "repair": repair, "temperature": temperature, "deadline": deadline,
+                           "schema": schema})
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
             raise reply

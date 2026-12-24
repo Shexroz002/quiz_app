@@ -75,6 +75,9 @@ class Settings(BaseSettings):
     # An alias, not a pinned name: on 2026-10-05 gemini-2.5-flash worked in the
     # morning and answered 404 "no longer available to new users" by the
     # afternoon. Each row records the concrete model that wrote it.
+    # Which model writes solutions: "anthropic" (ANTHROPIC_MODEL) or "gemini"
+    # (SOLUTION_MODEL and its fallbacks).
+    SOLUTION_PROVIDER: str = "anthropic"
     SOLUTION_MODEL: str = "gemini-flash-latest"
     # Reading a photo is transcription, not reasoning: a light model is enough,
     # answers faster, and draws on a separate per-model quota.

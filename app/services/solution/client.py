@@ -72,6 +72,7 @@ class SolutionClient:
         repair: str | None = None,
         temperature: float = 0.2,
         deadline: float | None = None,
+        schema: dict | None = None,
     ) -> ModelReply:
         """Solves or explains a problem.
 
@@ -80,6 +81,7 @@ class SolutionClient:
         model sees its own reply and the list of rules it broke.
         ``deadline`` is a ``time.monotonic()`` instant shared by the whole task;
         no call, retry or fallback starts or runs past it.
+        ``schema`` replaces the maths solution's, e.g. for a history question.
         """
         parts = [types.Part.from_bytes(data=data, mime_type=mime) for data, mime in images]
         parts.append(types.Part.from_text(text=prompt))
@@ -97,7 +99,7 @@ class SolutionClient:
             try:
                 return self._call(
                     contents,
-                    schema=SOLUTION_SCHEMA,
+                    schema=schema or SOLUTION_SCHEMA,
                     temperature=temperature,
                     thinking=settings.SOLUTION_THINKING_BUDGET,
                     model=model,

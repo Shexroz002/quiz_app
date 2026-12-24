@@ -13,6 +13,13 @@ from dataclasses import dataclass
 from app.core.config import settings
 
 from app.services.solution.client import ModelReply, SolutionClient, SolutionModelError, SolutionQuotaError
+from app.services.solution.concept import (
+    CONCEPT_SCHEMA,
+    concept_prompt,
+    is_concept_subject,
+    normalize_concept,
+    validate_concept,
+)
 from app.services.solution.prompts import explain_bank_prompt, repair_prompt, solve_free_prompt
 from app.services.solution.validator import Verdict, normalize, validate
 
@@ -67,11 +74,18 @@ def _ask(
     labels: list[str] | None,
     temperature: float,
     deadline: float,
+    concept: bool = False,
 ) -> tuple[dict | None, Verdict, ModelReply]:
-    """One answer, plus one repair round if the validator objects."""
-    reply = client.solve(prompt, images=images, temperature=temperature, deadline=deadline)
-    data = normalize(reply.data)
-    verdict = validate(data, option_labels=labels)
+    """One answer, plus one repair round if the validator objects.
+
+    ``concept`` asks with the fact-question schema and checks against its rules.
+    """
+    schema = CONCEPT_SCHEMA if concept else None
+    tidy = normalize_concept if concept else normalize
+    check = validate_concept if concept else validate
+    reply = client.solve(prompt, images=images, temperature=temperature, deadline=deadline, schema=schema)
+    data = tidy(reply.data)
+    verdict = check(data, option_labels=labels)
     if verdict.ok:
         return data, verdict, reply
 
@@ -85,9 +99,10 @@ def _ask(
         repair=repair_prompt(verdict.all()),
         temperature=temperature,
         deadline=deadline,
+        schema=schema,
     )
-    data2 = normalize(repaired.data)
-    verdict2 = validate(data2, option_labels=labels)
+    data2 = tidy(repaired.data)
+    verdict2 = check(data2, option_labels=labels)
     total_ms = reply.latency_ms + repaired.latency_ms
     repaired.latency_ms = total_ms
 
@@ -121,7 +136,9 @@ def explain_bank_question(
         return Outcome(False, None, f"question has {len(keyed)} correct options", None, 0)
     key = keyed[0]
     labels = [label for label, _, _ in options]
-    prompt = explain_bank_prompt(
+    # History, biology, language: no board of formulas, the same blind check.
+    concept = is_concept_subject(subject)
+    prompt = (concept_prompt if concept else explain_bank_prompt)(
         subject=subject,
         question=question,
         table=table,
@@ -145,6 +162,7 @@ def explain_bank_question(
                 # independent try, not the same answer twice.
                 temperature=0.2 if round_no == 1 else 0.7,
                 deadline=deadline,
+                concept=concept,
             )
         except SolutionModelError as exc:
             return Outcome(False, None, model_failure(exc), model, latency, rounds=round_no)
