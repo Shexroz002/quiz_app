@@ -10,7 +10,7 @@ from app.bot.services.webapp_auth import validate_init_data
 from app.bot.utils.registration import get_user_by_telegram_id
 from app.core.config import settings
 from app.core.database.base import get_db
-from app.core.security.jwt import create_access_token
+from app.core.security.jwt import create_access_token, create_refresh_token
 from app.models import User
 from app.models.account.user import UserType
 from app.schemas.quiz.question import QuestionDetail
@@ -27,6 +27,22 @@ class TelegramAuthRequest(BaseModel):
     init_data: str = Field(min_length=1, max_length=16384)
 
 
+class TelegramAuthResponse(BaseModel):
+    """Mini App'ga beriladigan juftlik.
+
+    `refresh_token` ham beriladi, chunki `init_data` qayta ishlatilmaydi:
+    u Telegram ochgan sahifa bilan birga keladi va qisqa muddatli. Usiz
+    access token tugashi bilan Mini App'ni yopib, botdan qayta ochish
+    kerak bo'lardi -- test ishlanayotgan paytda esa bu natijani yo'qotadi.
+    Yangilash uchun umumiy `POST /api/v1/auth/refresh/` ishlatiladi.
+    """
+
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+    user_id: int
+
+
 class SinglePlayerResultHandoffResponse(BaseModel):
     accepted: bool
     already_delivered: bool
@@ -39,7 +55,7 @@ class QuizReviewResponse(BaseModel):
     questions: list[QuestionDetail]
 
 
-@router.post("/auth/")
+@router.post("/auth/", response_model=TelegramAuthResponse)
 async def authenticate_webapp(payload: TelegramAuthRequest, response: Response):
     try:
         telegram_id = validate_init_data(payload.init_data, settings.TELEGRAM_BOT_TOKEN)
@@ -49,7 +65,13 @@ async def authenticate_webapp(payload: TelegramAuthRequest, response: Response):
     if not user or not user.is_active or user.role not in (UserType.student, UserType.schoolboy):
         raise HTTPException(403, "Avval botda talaba sifatida ro'yxatdan o'ting.")
     response.headers["Cache-Control"] = "no-store"
-    return {"access_token": create_access_token(str(user.id)), "token_type": "bearer", "user_id": user.id}
+    subject = str(user.id)
+    return {
+        "access_token": create_access_token(subject),
+        "refresh_token": create_refresh_token(subject),
+        "token_type": "bearer",
+        "user_id": user.id,
+    }
 
 
 @router.post(

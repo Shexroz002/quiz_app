@@ -47,12 +47,13 @@ class ChatService:
             role=ChatMemberRole.ADMIN,
         )
 
-        # Bellashuv bots are left out: they would sit silent in the group.
-        bots = set((await self.db.execute(
-            select(User.id).where(User.id.in_(data.member_ids), User.is_bot.is_(True))
+        # Left out: a Bellashuv bot would sit silent in the group, and a
+        # deleted account must not appear in anyone's member list.
+        hidden = set((await self.db.execute(
+            select(User.id).where(User.id.in_(data.member_ids), ~User.visible())
         )).scalars().all()) if data.member_ids else set()
         for user_id in data.member_ids:
-            if user_id == owner_id or user_id in bots:
+            if user_id == owner_id or user_id in hidden:
                 continue
             await self.repo.add_member(
                 chat_id=chat.id,
@@ -76,8 +77,9 @@ class ChatService:
             )
 
         # A Bellashuv bot never answers; a chat with it would give it away.
+        # A deleted account is gone, so there is nobody to open a chat with.
         target = await self.db.get(User, data.target_user_id)
-        if target is None or target.is_bot:
+        if target is None or target.is_bot or target.deleted_at is not None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Foydalanuvchi topilmadi",

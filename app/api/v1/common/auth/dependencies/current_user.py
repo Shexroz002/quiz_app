@@ -19,6 +19,9 @@ async def get_current_user(
         raise HTTPException(401, "Invalid token")
     user = await user_service.get(int(user_id))
 
-    if not user:
+    # A deleted account keeps its row, so `get` still finds it. Without this
+    # check an access token issued before the deletion would keep working
+    # until it expired.
+    if not user or user.deleted_at is not None:
         raise HTTPException(401, "User not found")
     return user

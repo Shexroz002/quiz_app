@@ -31,8 +31,9 @@ class ContactService:
             return contact
 
         friend = await self.user_repo.get_by_id(friend_id)
-        # A Bellashuv bot is nobody's friend: it would never answer.
-        if not friend or friend.is_bot:
+        # A Bellashuv bot is nobody's friend: it would never answer, and a
+        # deleted account is not there to be added.
+        if not friend or friend.is_bot or friend.deleted_at is not None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Friend not found.")
         if name is None:
             if friend.first_name and friend.last_name:

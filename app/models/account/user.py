@@ -1,6 +1,6 @@
 import enum
 from datetime import datetime
-from sqlalchemy import Column, String, Boolean, DateTime, Enum as SqlEnum, false
+from sqlalchemy import Column, String, Boolean, DateTime, Enum as SqlEnum, and_, false
 from sqlalchemy.orm import relationship, Mapped, mapped_column
 from app.models.base import BaseModel
 
@@ -62,6 +62,11 @@ class User(BaseModel):
     # A Bellashuv stand-in the server plays when no real opponent comes. It
     # cannot sign in and is hidden from search, contacts and chat.
     is_bot = Column(Boolean, nullable=False, default=False, server_default=false())
+    # When the person deleted their account. The row stays so their past
+    # attempts, quizzes and group results keep their foreign keys, but the
+    # person is gone: identifiers are cleared, the password is unusable, and
+    # every query that shows people filters this out (see `visible`).
+    deleted_at = Column(DateTime(timezone=True), nullable=True, index=True)
 
     # User role
     role: Mapped[UserType] = mapped_column(SqlEnum(UserType, name="usertype"), nullable=True,
@@ -87,6 +92,17 @@ class User(BaseModel):
         back_populates="student",
         foreign_keys="StudentGroupMember.student_id",
     )
+
+    @classmethod
+    def visible(cls):
+        """Rows that stand for a real, present person.
+
+        Both hidden kinds live on this one expression so a new query cannot
+        show half of them: a Bellashuv stand-in has no profile to show, and a
+        deleted account must not appear in search, contacts, chat or anywhere
+        else. Use it instead of writing the two checks by hand.
+        """
+        return and_(cls.is_bot.is_(False), cls.deleted_at.is_(None))
 
     def __str__(self):
         return f"<User(username={self.username})>"

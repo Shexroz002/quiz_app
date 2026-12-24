@@ -35,7 +35,9 @@ class ContactRepository(BaseRepository[Contact]):
             select(Contact)
             .options(selectinload(Contact.friend))
             .join(User, User.id == Contact.friend_id)
-            .where(Contact.user_id == contact_user_id)
+            # Deleting an account drops its contact rows, so this is a guard
+            # for rows written before that: a deleted friend never shows up.
+            .where(Contact.user_id == contact_user_id, User.visible())
         )
 
         if search:
@@ -67,7 +69,9 @@ class ContactRepository(BaseRepository[Contact]):
     async def contact_suggestions(self, contact_user_id: int, search: str | None = None) -> Sequence[User]:
         contacts = await self._contact_list(contact_user_id)
         contact_ids = {contact.friend_id for contact in contacts}
-        stmt = select(User).where(~User.id.in_(contact_ids.union({contact_user_id})), User.is_bot.is_(False))
+        stmt = select(User).where(
+            ~User.id.in_(contact_ids.union({contact_user_id})), User.visible()
+        )
         if search:
             search_term = f"%{search}%"
 

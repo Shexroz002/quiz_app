@@ -1,11 +1,20 @@
 import os
 import uuid
+from secrets import token_hex, token_urlsafe
 
 from fastapi import HTTPException, UploadFile, Depends
+from sqlalchemy import delete, or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database.base import get_db
+from app.core.security.password_hash import hash_password
+from app.models import Contact, SessionParticipant
+from app.models.account.user_subject import UserSubject
+from app.models.notification.device_token import DeviceToken
+from app.models.quiz.mistake_review import MistakeReview
+from app.models.account.user import User
+from app.utils.datetime import utc_now
 from app.repositories.account import UserRepository, UserSubjectRepository
 from app.services.base import BaseService
 from app.services.pdf.storage_service import StorageService
@@ -37,6 +46,75 @@ class UserService(BaseService):
         user_update_data = await self.repo.update(user, update_data)
         await self.db.commit()
         return user_update_data
+
+    async def delete_account(self, user: User) -> None:
+        """Delete the person, keep the row.
+
+        The row stays because everything the person did points at it:
+        attempts, quizzes, group results, chat messages. Dropping it would
+        either cascade those away or break the foreign keys -- and a group's
+        past leaderboard would lose a column it needs to add up.
+
+        So the person is erased instead of the row:
+
+        * Identifiers are cleared. This is not only about hiding them -- the
+          columns are UNIQUE, so leaving a value behind would stop that same
+          phone number or Telegram account from ever registering again.
+        * The password becomes one nobody holds, so a stolen hash is worth
+          nothing.
+        * Copies made elsewhere are cleared too. The username was copied into
+          `session_participants.nickname` when they joined a quiz, and their
+          name into `contacts.name` when someone added them -- neither would
+          be touched by writing to `users` alone.
+        * `deleted_at` hides the row from every query that shows people
+          (`User.visible`).
+
+        Idempotent: deleting an already deleted account does nothing, so a
+        retried request cannot scramble the username twice.
+        """
+        if user.deleted_at is not None:
+            return
+
+        # Friendship is not history: it is a live link, and it carries a copy
+        # of the name. Both directions go.
+        await self.db.execute(
+            delete(Contact).where(
+                or_(Contact.user_id == user.id, Contact.friend_id == user.id)
+            )
+        )
+        # Things that would keep reaching the person: their phones' push
+        # tokens, and the mistake bank, whose daily reminder goes out by push.
+        # The subjects they picked only shape their own catalogue.
+        for model in (DeviceToken, MistakeReview, UserSubject):
+            await self.db.execute(delete(model).where(model.user_id == user.id))
+        # Past leaderboards read this, not `users`.
+        await self.db.execute(
+            update(SessionParticipant)
+            .where(SessionParticipant.user_id == user.id)
+            .values(nickname="O'chirilgan foydalanuvchi")
+        )
+
+        user.deleted_at = utc_now()
+        user.is_active = False
+
+        # UNIQUE columns. The random suffix is only so this cannot collide
+        # with a live account that happens to be called "deleted_12".
+        user.username = f"deleted_{user.id}_{token_hex(3)}"
+        user.phone_number = None
+        user.email = None
+        user.telegram_id = None
+
+        user.password_hash = hash_password(token_urlsafe(32))
+
+        user.first_name = None
+        user.last_name = None
+        user.profile_image = None
+        user.bio = None
+        user.school_name = None
+        user.date_of_birth = None
+        user.gender = None
+
+        await self.db.commit()
 
     async def upload_avatar(self, user_id: int, avatar: UploadFile):
         user = await self.repo.get(user_id)

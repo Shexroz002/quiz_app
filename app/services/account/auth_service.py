@@ -23,7 +23,12 @@ class AuthService:
     async def login(self, username: str, password: str):
         user = await self.repo.get_by_username(username)
 
-        if not user or user.is_bot or not verify_password(password, user.password_hash):
+        if (
+            not user
+            or user.is_bot
+            or user.deleted_at is not None
+            or not verify_password(password, user.password_hash)
+        ):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid credentials",
@@ -55,7 +60,10 @@ class AuthService:
             raise HTTPException(status_code=401, detail="Invalid refresh token")
 
         user = await self.repo.get_by_id(int(subject))
-        if not user:
+        # A deleted account keeps its row, so `get_by_id` still finds it.
+        # Without these checks a refresh token issued before the deletion
+        # would keep minting access tokens for its whole lifetime.
+        if not user or user.is_bot or user.deleted_at is not None:
             raise HTTPException(status_code=401, detail="User not found")
 
         return {
