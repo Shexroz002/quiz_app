@@ -237,6 +237,28 @@ def guide_keyboard() -> InlineKeyboardMarkup:
     )
 
 
+def app_url() -> str:
+    """The Mini App's own front page -- no quiz, no mode, just the app.
+
+    `webapp_url()` with nothing to add is exactly that, but spelling it out
+    here keeps the menu button from reading like it forgot its arguments.
+    """
+    return webapp_url()
+
+
+def app_keyboard() -> InlineKeyboardMarkup:
+    """Opens the Mini App inside Telegram.
+
+    The reply-keyboard button already carries the Mini App, so this is only
+    needed when it could not -- see `app_button`.
+    """
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="🚀 Ilovani ochish", web_app=WebAppInfo(url=app_url()))],
+        ]
+    )
+
+
 def quiz_webapp_url(
     quiz_id: int,
     duration_minutes: int | None = None,

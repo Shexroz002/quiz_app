@@ -111,7 +111,7 @@ class RoutingTests(IsolatedAsyncioTestCase):
             menu_buttons.MENU_TEST_CREATE_TEXT: "request_quiz_source_from_menu",
             menu_buttons.MENU_FRIENDS_TEXT: "show_friends_quizzes_from_menu",
             menu_buttons.MENU_RESULTS_TEXT: "show_results_from_menu",
-            menu_buttons.MENU_GUIDE_TEXT: "show_guide_from_menu",
+            menu_buttons.MENU_APP_TEXT: "open_app_from_menu",
         }
 
         for text, expected in buttons.items():
@@ -124,6 +124,11 @@ class RoutingTests(IsolatedAsyncioTestCase):
 
     async def test_start_opens_registration(self):
         self.assertEqual(await self.route(update("/start")), "start")
+
+    async def test_the_guide_has_a_command_of_its_own(self):
+        """Menyu qatori endi ilovani ochadi, shuning uchun qo'llanmaga
+        boradigan yagona yo'l shu buyruq."""
+        self.assertEqual(await self.route(update("/qollanma")), "show_guide_command")
 
     async def test_channel_command_works_in_private(self):
         self.assertEqual(await self.route(update("/kanal")), "start_channel_flow")

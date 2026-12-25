@@ -3,6 +3,7 @@ from math import ceil
 
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest
+from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 from fastapi import HTTPException
@@ -27,6 +28,7 @@ from app.bot.keyboards.inline import (
     SINGLE_QUIZ_DURATION_MENU,
     SINGLE_QUIZ_DURATION_SET,
     SINGLE_QUIZ_LIST_PAGE,
+    app_keyboard,
     guide_keyboard,
     quiz_card_keyboard,
     quiz_catalog_pagination_keyboard,
@@ -37,8 +39,8 @@ from app.bot.keyboards.inline import (
     quiz_webapp_keyboard,
 )
 from app.bot.keyboards.reply import (
+    MENU_APP_TEXT,
     MENU_FRIENDS_TEXT,
-    MENU_GUIDE_TEXT,
     MENU_JOIN_LIVE_SESSION_TEXT,
     MENU_RESULTS_TEXT,
     MENU_TEST_CREATE_TEXT,
@@ -69,6 +71,11 @@ RESULTS_PER_PAGE = 5
 GUIDE_PROMPT = (
     "📘 <b>Qo'llanma</b>\n\n"
     "Bot qanday ishlaydi — ro'yxatdan o'tishdan natija tahliligacha."
+)
+
+APP_PROMPT = (
+    "🚀 <b>EduNova ilovasi</b>\n\n"
+    "Testlar, natijalar va tahlil — hammasi bitta joyda."
 )
 
 MENU_MESSAGES = {
@@ -460,10 +467,26 @@ async def show_friends_quizzes_from_menu(message: Message, state: FSMContext):
     await show_quiz_catalog(message, state, page=1, friends_mode=True)
 
 
-@router.message(F.text == MENU_GUIDE_TEXT)
-async def show_guide_from_menu(message: Message, state: FSMContext):
+@router.message(F.text == MENU_APP_TEXT)
+async def open_app_from_menu(message: Message, state: FSMContext):
     """Only reached when the menu button carries no Mini App of its own: a
-    web_app keyboard button opens the page without sending anything."""
+    web_app keyboard button opens the app without sending anything."""
+    await state.set_state(None)
+    try:
+        keyboard = app_keyboard()
+    except ValueError:
+        await message.answer("Ilova hozircha mavjud emas.")
+        return
+    await message.answer(APP_PROMPT, reply_markup=keyboard, parse_mode="HTML")
+
+
+@router.message(Command("qollanma"))
+async def show_guide_command(message: Message, state: FSMContext):
+    """The guide's only way in now that the menu row opens the app instead.
+
+    Without this the page would still be served and nothing in the bot would
+    ever link to it.
+    """
     await state.set_state(None)
     try:
         keyboard = guide_keyboard()
