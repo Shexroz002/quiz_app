@@ -1,6 +1,4 @@
-from aiogram.types import KeyboardButton, ReplyKeyboardMarkup, WebAppInfo
-
-from app.bot.keyboards.inline import app_url
+from aiogram.types import KeyboardButton, ReplyKeyboardMarkup
 
 MENU_TEST_WORK_TEXT = "▶️ Test ishlash"
 MENU_TEST_CREATE_TEXT = "➕ Test yaratish"
@@ -12,12 +10,13 @@ MENU_APP_TEXT = "🚀 Ilovaga kirish"
 
 
 def app_button() -> KeyboardButton:
-    """Opens the Mini App's main page; a plain button when no HTTPS base is set,
-    and then the text handler answers with an inline button instead."""
-    try:
-        return KeyboardButton(text=MENU_APP_TEXT, web_app=WebAppInfo(url=app_url()))
-    except ValueError:
-        return KeyboardButton(text=MENU_APP_TEXT)
+    """Plain text on purpose: `open_app_from_menu` answers with an inline button.
+
+    Telegram gives a Mini App opened from a reply-keyboard button an empty
+    `initData`, so the app could not tell who the user is and showed the login
+    page. Opened from an inline button it signs the user in by itself.
+    """
+    return KeyboardButton(text=MENU_APP_TEXT)
 
 
 def main_menu_keyboard() -> ReplyKeyboardMarkup:

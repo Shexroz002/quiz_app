@@ -469,8 +469,7 @@ async def show_friends_quizzes_from_menu(message: Message, state: FSMContext):
 
 @router.message(F.text == MENU_APP_TEXT)
 async def open_app_from_menu(message: Message, state: FSMContext):
-    """Only reached when the menu button carries no Mini App of its own: a
-    web_app keyboard button opens the app without sending anything."""
+    """Answers the menu button with the inline one that opens the app signed in."""
     await state.set_state(None)
     try:
         keyboard = app_keyboard()

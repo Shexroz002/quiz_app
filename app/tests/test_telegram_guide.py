@@ -88,19 +88,15 @@ class MenuButtonTests(TestCase):
         self.assertEqual(self.texts(keyboard)[-1], MENU_APP_TEXT)
         self.assertEqual(len(keyboard.keyboard[-1]), 1)
 
-    def test_the_button_opens_the_app_inside_telegram(self):
+    def test_the_button_does_not_open_the_app_directly(self):
+        """Telegram klaviatura tugmasidan ochilgan ilovaga foydalanuvchini
+        bildirmaydi (initData bo'sh), shuning uchun login sahifasi chiqardi."""
         with settings_with("https://app.myedunova.uz"):
             button = main_menu_keyboard().keyboard[-1][0]
 
-        self.assertEqual(button.web_app.url, "https://app.myedunova.uz")
+        self.assertIsNone(button.web_app)
 
-    def test_the_guide_page_is_no_longer_what_the_menu_opens(self):
-        with settings_with("https://app.myedunova.uz"):
-            button = main_menu_keyboard().keyboard[-1][0]
-
-        self.assertNotIn(GUIDE_PAGE, button.web_app.url)
-
-    def test_without_an_https_base_the_button_stays_but_loses_the_mini_app(self):
+    def test_without_an_https_base_the_button_stays(self):
         # Aks holda butun menyu klaviaturasi qurilmay qolardi.
         with settings_with(None), patch("app.bot.keyboards.inline._TUNNEL_LOG") as log:
             log.read_text.side_effect = OSError
@@ -111,7 +107,7 @@ class MenuButtonTests(TestCase):
 
 
 class AppMessageTests(IsolatedAsyncioTestCase):
-    """Tugma Mini App'ni olib yurmaganda matn sifatida keladi."""
+    """Menyu tugmasi matn sifatida keladi, bot ilovani ochadigan tugma beradi."""
 
     async def _tap(self, url):
         from app.bot.handlers.menu import open_app_from_menu
@@ -129,6 +125,7 @@ class AppMessageTests(IsolatedAsyncioTestCase):
         keyboard = message.answer.await_args.kwargs["reply_markup"]
         button = keyboard.inline_keyboard[0][0]
         self.assertEqual(button.web_app.url, "https://app.myedunova.uz")
+        self.assertNotIn(GUIDE_PAGE, button.web_app.url)
         self.assertIn("EduNova ilovasi", message.answer.await_args.args[0])
 
     async def test_a_missing_base_is_reported_instead_of_crashing(self):

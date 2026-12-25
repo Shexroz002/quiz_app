@@ -249,8 +249,8 @@ def app_url() -> str:
 def app_keyboard() -> InlineKeyboardMarkup:
     """Opens the Mini App inside Telegram.
 
-    The reply-keyboard button already carries the Mini App, so this is only
-    needed when it could not -- see `app_button`.
+    The menu's own button is plain text and leads here, because only an inline
+    button tells the app who the user is -- see `app_button`.
     """
     return InlineKeyboardMarkup(
         inline_keyboard=[
