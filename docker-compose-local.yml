@@ -38,26 +38,6 @@ services:
     networks:
       - quiz-network
 
-  quiz-mongo:
-    image: mongo:7-jammy
-    container_name: quiz-mongo
-    restart: always
-    env_file:
-      - .env
-    environment:
-      TZ: Asia/Tashkent
-    ports:
-      - "27017:27017"
-    volumes:
-      - mongo_data:/data/db
-    healthcheck:
-      test: [ "CMD", "mongosh", "--eval", "db.adminCommand('ping')" ]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    networks:
-      - quiz-network
-
   quiz_back:
     build:
       context: .
@@ -74,8 +54,6 @@ services:
         condition: service_healthy
       quiz-redis:
         condition: service_started
-      quiz-mongo:
-        condition: service_healthy
     volumes:
       - .:/app
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
@@ -97,8 +75,6 @@ services:
         condition: service_healthy
       quiz-redis:
         condition: service_started
-      quiz-mongo:
-        condition: service_healthy
     volumes:
       - .:/app
       - tunnel_data:/tunnel:ro
@@ -135,18 +111,45 @@ services:
         condition: service_healthy
       quiz-redis:
         condition: service_started
-      quiz-mongo:
+    volumes:
+      - .:/app
+      - tunnel_data:/tunnel:ro
+    # See docker-compose.yml for why the AI queues live in their own worker.
+    command: >
+      celery -A app.core.celery_app worker
+      --loglevel=info
+      --pool=prefork
+      --concurrency=${CELERY_FAST_CONCURRENCY:-4}
+      -Q celery,quiz_session,telegram_quiz
+    networks:
+      - quiz-network
+
+  quiz_celery_ai:
+    build:
+      context: .
+      dockerfile: docker/dev/Dockerfile
+    container_name: quiz_celery_ai
+    env_file:
+      - .env
+    environment:
+      TZ: Asia/Tashkent
+    depends_on:
+      quiz-db:
         condition: service_healthy
+      quiz-redis:
+        condition: service_started
     volumes:
       - .:/app
       - tunnel_data:/tunnel:ro
     command: >
       celery -A app.core.celery_app worker
       --loglevel=info
-      --concurrency=24
-      -Q celery,pdf_ai_queue,ai_test_generator,quiz_session,telegram_quiz
+      --pool=threads
+      --concurrency=${CELERY_AI_CONCURRENCY:-40}
+      -Q pdf_ai_queue,ai_test_generator
     networks:
       - quiz-network
+
   quiz_celery_beat:
     build:
       context: .
@@ -170,7 +173,6 @@ services:
 volumes:
   redis_data:
   postgres_data:
-  mongo_data:
   tunnel_data:
 
 networks:

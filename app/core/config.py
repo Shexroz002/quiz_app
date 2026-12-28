@@ -63,10 +63,18 @@ class Settings(BaseSettings):
     #: soniyada tahlil bo'ldi.
     AI_PDF_TIMEOUT_SEC: int = Field(default=600, gt=0)
     BASE_URL: str = "https://api.myedunova.uz"
-    MONGO_INITDB_ROOT_USERNAME:str
-    MONGO_INITDB_ROOT_PASSWORD:str
-    MONGODB_URL:str
-    MONGODB_DB_NAME :str
+    # Mongo is gone from the stack (no container, nothing listening). These stay
+    # only because the chat module -- switched off in both clients but kept
+    # built -- still imports app.core.database.mongodb, which constructs a motor
+    # client at import time. Defaults, not required fields, so .env does not
+    # have to carry credentials for a database that is not there. The URL must
+    # stay a syntactically valid one: motor raises ConfigurationError on an
+    # empty host and the API would not start. It never connects, because motor
+    # dials lazily and no chat code runs.
+    MONGO_INITDB_ROOT_USERNAME: str = ""
+    MONGO_INITDB_ROOT_PASSWORD: str = ""
+    MONGODB_URL: str = "mongodb://localhost:27017"
+    MONGODB_DB_NAME: str = "chat_db"
     TELEGRAM_BOT_TOKEN: str
     TELEGRAM_WEBAPP_URL: str | None = None
 

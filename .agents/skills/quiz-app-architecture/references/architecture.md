@@ -4,9 +4,10 @@ This file records implemented architecture only. Paths are repository-relative.
 
 ## Runtime And Layering
 
-- `app/main.py`: FastAPI composition root. Mounts `/media`, CORS, pagination, `/api/v1` routers, four primary WebSocket routers, the session-monitoring WebSockets, and chat HTTP routes. It also owns the Redis real-time event consumer lifecycle and calls `MessageRepository.ensure_indexes` on startup, logging rather than failing when Mongo is unreachable. `GET /` is a health response.
+- `app/main.py`: FastAPI composition root. Mounts `/media`, CORS, pagination, `/api/v1` routers, four primary WebSocket routers, the session-monitoring WebSockets, and chat HTTP routes. It also owns the Redis real-time event consumer lifecycle. `GET /` is a health response.
 - Request flow is normally endpoint -> service -> repository -> database. FastAPI dependencies construct services and authenticated users.
-- PostgreSQL via async SQLAlchemy stores users, quizzes, sessions, groups, notifications, chat metadata, and reactions. MongoDB stores chat message documents. Redis stores presence/live-session state and carries chat/PDF pub-sub events. Celery runs AI/PDF and Telegram room tasks.
+- PostgreSQL via async SQLAlchemy stores users, quizzes, sessions, groups, notifications, chat metadata, and reactions. Redis stores presence/live-session state and carries chat/PDF pub-sub events. Celery runs AI/PDF and Telegram room tasks, split across two workers: `quiz_celery` (prefork, short tasks) and `quiz_celery_ai` (threads, AI/PDF tasks) - one worker serving every queue let a burst of PDF jobs starve the beat tasks outright.
+- **Mongo is gone from the stack** (removed 2026-12-28, owner decision): no container, nothing listening. The chat message layer below still describes live code, but it has no database to talk to. Chat is switched off in both clients and kept built; turning it back on needs the messages moved to Postgres first. `motor`/`pymongo` stay in `requirements.txt` because `app.main` imports the chat router, which constructs a motor client at import time - dropping them breaks the API's imports, not just chat. `Settings`' `MONGO_*` fields are defaults now, so `.env` need not carry them; `MONGODB_URL` must stay a syntactically valid URI, since motor raises on an empty host.
 - `app/core/database/base.py`: canonical FastAPI `engine`, Celery `celery_engine` with `NullPool`, `AsyncSessionLocal`, `CeleryAsyncSessionLocal`, declarative `Base`, and `get_db`.
 - `app/core/database/session.py`: separate lightweight `AsyncSessionLocal`, currently used by `app/websocket/student_session_ws.py` and chat WebSocket code. Do not introduce another session factory.
 - `app/core/database/mongodb.py`: Motor client, `get_mongo_db`, `get_mongo_db_to_method`, and `MongoDep`.
@@ -198,7 +199,7 @@ All normal integer-ID entities extend `app/models/base/base_model.py:BaseModel`,
 - `migration/versions/20260909_0003_telegram_quiz_rooms.py`: creates the durable `telegram_quiz_rooms` table, constraints, foreign key, and timestamp indexes used by managed Telegram multiplayer rooms.
 - `migration/versions/20260909_0004_telegram_single_player_results.py`: creates the attempt-unique durable outbox for private Telegram single-player result delivery.
 - `migration/versions/20260913_0005_telegram_room_analysis.py`: creates the attempt-unique durable outbox for per-participant Telegram room analysis delivery.
-- `docker-compose-local.yml`: Postgres, Redis, Mongo, FastAPI, Celery, aiogram bot, and a Cloudflare tunnel to the frontend dev server on host port 5174. `docker/dev/run-cloudflared.sh` restarts the local accountless quick tunnel when Cloudflare invalidates its tunnel ID. `docker-compose.yml`: production Postgres/Redis/API/Celery topology. `requirements.txt` is the dependency manifest.
+- `docker-compose-local.yml`: Postgres, Redis, FastAPI, both Celery workers, aiogram bot, and a Cloudflare tunnel to the frontend dev server on host port 5174. `docker/dev/run-cloudflared.sh` restarts the local accountless quick tunnel when Cloudflare invalidates its tunnel ID. `docker-compose.yml`: production Postgres/Redis/API/Celery topology. `requirements.txt` is the dependency manifest.
 
 ## Reuse Map
 

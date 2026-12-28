@@ -59,28 +59,6 @@ services:
     networks:
       - quiz-network
 
-  # Chat messages live in Mongo and app/main.py opens it at start-up, so the API
-  # cannot boot without this service.
-  quiz-mongo:
-    image: mongo:7-jammy
-    container_name: quiz-mongo
-    restart: always
-    env_file:
-      - .env
-    environment:
-      TZ: Asia/Tashkent
-    ports:
-      - "27017:27017"
-    volumes:
-      - mongo_data:/data/db
-    healthcheck:
-      test: [ "CMD", "mongosh", "--eval", "db.adminCommand('ping')" ]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    networks:
-      - quiz-network
-
   quiz_back:
     build:
       context: .
@@ -98,8 +76,6 @@ services:
       quiz-db:
         condition: service_healthy
       quiz-redis:
-        condition: service_healthy
-      quiz-mongo:
         condition: service_healthy
     # --workers stays at 1: the WebSocket registries are per-process, so a second
     # worker would drop broadcasts between clients on different workers.
@@ -133,8 +109,6 @@ services:
         condition: service_healthy
       quiz-redis:
         condition: service_healthy
-      quiz-mongo:
-        condition: service_healthy
     command: python -m app.bot.main
     volumes:
       - ${MEDIA_DIR:-/home/quiz_app/media}:/app/media
@@ -157,15 +131,65 @@ services:
         condition: service_healthy
       quiz-redis:
         condition: service_healthy
-      quiz-mongo:
+    # Everything that is not an AI call. Kept away from pdf_ai_queue on purpose:
+    # with prefetch 1 and acks_late a burst of PDF jobs used to fill every slot
+    # of the single worker, and then the beat tasks -- finalize_expired_sessions
+    # and recover_rooms, both due every 60 s -- simply never ran. That is not
+    # slowness, it is sessions that stay open and rooms that stay unrecovered.
+    # These tasks are short, so four slots is plenty.
+    command: >
+      celery -A app.core.celery_app worker
+      --loglevel=info
+      --pool=prefork
+      --concurrency=${CELERY_FAST_CONCURRENCY:-4}
+      -Q celery,quiz_session,telegram_quiz
+    # The same directory the API serves /media from: the worker writes the images
+    # it extracts from a PDF, and the API has to be able to hand them out.
+    volumes:
+      - ${MEDIA_DIR:-/home/quiz_app/media}:/app/media
+    networks:
+      - quiz-network
+
+  # The AI worker: every task here spends almost all of its time waiting on the
+  # Anthropic API, so threads beat processes by a wide margin -- 40 threads cost
+  # about as much memory as one prefork child, where 40 children would cost ~5 GB.
+  #
+  # Threads are safe because nothing is shared across them: every task calls
+  # asyncio.run (its own event loop), builds its own provider via get_provider
+  # (its own AsyncAnthropic/httpx client), and takes its own connection --
+  # celery_engine uses NullPool. redis_client is the synchronous redis-py
+  # client, whose pool is thread-safe, and extract_figures opens its own
+  # PyMuPDF document per call.
+  #
+  # Two things do not carry over to a threads pool: worker_max_tasks_per_child
+  # is ignored (no children to recycle) and Celery time limits cannot interrupt
+  # a thread. Neither is in use -- the real guard is AI_PDF_TIMEOUT_SEC, which
+  # the provider applies with asyncio.wait_for inside the task.
+  #
+  # Raise CELERY_AI_CONCURRENCY only as far as the Anthropic rate limit allows:
+  # past that point the extra slots turn queue wait into 429s, which is worse.
+  quiz_celery_ai:
+    build:
+      context: .
+      dockerfile: docker/prod/Dockerfile
+    image: quiz_app_backend:latest
+    container_name: quiz_celery_ai
+    restart: always
+    env_file:
+      - .env
+    environment:
+      TZ: Asia/Tashkent
+    depends_on:
+      quiz-db:
+        condition: service_healthy
+      quiz-redis:
         condition: service_healthy
     command: >
       celery -A app.core.celery_app worker
       --loglevel=info
-      --concurrency=24
-      -Q celery,pdf_ai_queue,ai_test_generator,quiz_session,telegram_quiz
-    # The same directory the API serves /media from: the worker writes the images
-    # it extracts from a PDF, and the API has to be able to hand them out.
+      --pool=threads
+      --concurrency=${CELERY_AI_CONCURRENCY:-40}
+      -Q pdf_ai_queue,ai_test_generator
     volumes:
       - ${MEDIA_DIR:-/home/quiz_app/media}:/app/media
     networks:
@@ -197,7 +221,6 @@ services:
 volumes:
   redis_data:
   postgres_data:
-  mongo_data:
 
 networks:
   quiz-network:

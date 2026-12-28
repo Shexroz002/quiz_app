@@ -57,7 +57,7 @@ sudo timedatectl set-timezone Asia/Tashkent
 
 ### Firewall
 
-Faqat SSH va HTTP(S) ochiq bo'lsin. Postgres, Redis va Mongo portlari compose'da
+Faqat SSH va HTTP(S) ochiq bo'lsin. Postgres va Redis portlari compose'da
 `127.0.0.1` ga bog'langan, shuning uchun tashqaridan ko'rinmaydi.
 
 ```bash
@@ -139,11 +139,9 @@ REDIS_DSN=redis://quiz-redis:6379/0
 CELERY_BROKER_URL=redis://quiz-redis:6379/1
 CELERY_RESULT_BACKEND=redis://quiz-redis:6379/2
 
-# --- Mongo (chat) ---
-MONGO_INITDB_ROOT_USERNAME=quiz
-MONGO_INITDB_ROOT_PASSWORD=<kuchli-parol>
-MONGODB_URL=mongodb://quiz:<kuchli-parol>@quiz-mongo:27017/?authSource=admin
-MONGODB_DB_NAME=quiz_chat
+# Mongo'ning o'zi stackdan olib tashlandi, shuning uchun MONGO_* o'zgaruvchilari
+# endi kerak emas: config.py ularga standart qiymat beradi. Agar eski .env'da
+# qolgan bo'lsa, o'chirib tashlasa ham bo'ladi.
 
 # --- JWT ---
 SECRET_KEY=<openssl rand -hex 32>
@@ -163,8 +161,8 @@ DATABASE_TIME_ZONE=UTC
 chmod 600 .env
 ```
 
-Hostnomlar (`quiz-db`, `quiz-redis`, `quiz-mongo`) — compose tarmog'idagi servis
-nomlari, `localhost` emas.
+Hostnomlar (`quiz-db`, `quiz-redis`) — compose tarmog'idagi servis nomlari,
+`localhost` emas.
 
 ---
 
@@ -178,7 +176,7 @@ docker compose ps
 ```
 
 Hammasi `healthy` yoki `running` bo'lishi kerak. Bir necha daqiqa kuting — Postgres
-va Mongo birinchi ishga tushishda bazani yaratadi.
+birinchi ishga tushishda bazani yaratadi.
 
 ### Migratsiyalar
 
@@ -382,10 +380,6 @@ cd /srv/quiz_app
 # Postgres
 docker compose exec -T quiz-db pg_dump -U quiz quiz | gzip > /srv/backups/pg-$(date +%F).sql.gz
 
-# Mongo (chat)
-docker compose exec -T quiz-mongo mongodump --archive --gzip \
-  -u quiz -p '<parol>' --authenticationDatabase admin > /srv/backups/mongo-$(date +%F).gz
-
 # Media
 tar czf /srv/backups/media-$(date +%F).tar.gz -C /home/quiz_app media
 ```
@@ -403,9 +397,14 @@ crontab -e
 
 ### Celery concurrency
 
-`docker-compose.yml` da `--concurrency=24` turibdi. Bu **24 ta alohida Python
-jarayoni** demak — 8 GB RAM'li serverda Postgres, Mongo va Redis bilan birga
-xotira yetmasligi mumkin.
+Workerlar ikkiga bo'lingan: `quiz_celery` (prefork, `CELERY_FAST_CONCURRENCY`,
+standart 4) qisqa vazifalarni, `quiz_celery_ai` (threads, `CELERY_AI_CONCURRENCY`,
+standart 40) esa AI/PDF vazifalarini bajaradi. Prefork slotlari alohida Python
+jarayoni, shuning uchun qimmat; threadlar esa deyarli bepul, chunki ular faqat
+Anthropic javobini kutadi.
+
+`CELERY_AI_CONCURRENCY` ni Anthropic rate limitidan oshirmang — undan keyin
+navbat kutishi 429 xatolarga aylanadi.
 
 VPS hajmiga qarab kamaytiring:
 
@@ -442,8 +441,7 @@ broadcast'larini Redis orqali o'tkazish kerak.
 | WebSocket 502/504 | nginx'da `/ws/` bloki yo'q yoki `upgrade.conf` qo'yilmagan | 5-bo'limni qayta bajaring, `nginx -t` |
 | WebSocket 1 daqiqada uziladi | `proxy_read_timeout` kichik | `/ws/` blokida `3600s` ekanini tekshiring |
 | Savol rasmlari ko'rinmaydi | media katalogi mos emas yoki egalik xato | `ls -ld /home/quiz_app/media` → `1000:1000` bo'lsin |
-| API ko'tarilmaydi | Mongo tayyor emas | `docker compose logs quiz-mongo`; `MONGODB_URL` da `authSource=admin` bormi |
-| Chat ishlamaydi | Mongo ulanmagan | `docker compose exec quiz_back python -c "import motor; print('ok')"` |
+| Chat ishlamaydi | Kutilgan holat: Mongo stackdan olib tashlangan, chat kodi esa saqlab qo'yilgan. Chat ikkala mijozda ham o'chirilgan | Chatni qaytarish uchun xabarlarni Postgresga ko'chirish kerak |
 | `relation "..." does not exist` | Image eski — boshlang'ich migratsiyasiz | `git pull && docker compose build quiz_back` |
 | `Can't load plugin: sqlalchemy.dialects` | `DATABASE_URL` da noto'g'ri drayver | `postgresql+asyncpg://...` shaklida bo'lsin; alembic uni o'zi psycopg2 ga o'giradi |
 | Celery ish bajarmaydi | Navbat nomi mos emas | `docker compose logs quiz_celery | grep "\. telegram\."` — vazifalar ro'yxatda bormi |
@@ -651,8 +649,8 @@ curl -sI https://myedunova.uz/ | grep -iE 'x-frame|frame-ancestors'   # faqat fr
    konteynerlarni qayta yarating (`restart` yetmaydi, u eski qiymatni saqlaydi):
 
 ```bash
-# --no-deps: aks holda .env o'zgargani uchun quiz-db va quiz-mongo ham qayta yaratiladi
-docker compose up -d --no-deps quiz_back quiz_bot quiz_celery quiz_celery_beat
+# --no-deps: aks holda .env o'zgargani uchun quiz-db ham qayta yaratiladi
+docker compose up -d --no-deps quiz_back quiz_bot quiz_celery quiz_celery_ai quiz_celery_beat
 docker compose exec quiz_bot printenv TELEGRAM_WEBAPP_URL
 ```
 

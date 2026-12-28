@@ -47,6 +47,9 @@ gunicorn
 fastapi==0.135.2
 pydantic==2.12.5
 fastapi-pagination==0.15.0
+# Mongo itself is gone from the stack, but these must stay: app.main imports
+# the chat router, which reaches app.core.database.mongodb, which builds a
+# motor client at import time. Drop them and the API stops importing at all.
 motor
 pymongo
 anthropic==2.23.0
