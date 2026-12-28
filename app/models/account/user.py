@@ -67,6 +67,12 @@ class User(BaseModel):
     # person is gone: identifiers are cleared, the password is unusable, and
     # every query that shows people filters this out (see `visible`).
     deleted_at = Column(DateTime(timezone=True), nullable=True, index=True)
+    # The `?start=` label that first brought this person to the bot, written
+    # once at registration and never again: an ad is credited with the people
+    # it introduced, not with every later visit. NULL for everyone who signed
+    # up before the column existed, and for anyone who did not arrive through
+    # the bot at all. Already normalized -- see `normalize_start_source`.
+    start_source = Column(String(64), nullable=True, index=True)
 
     # User role
     role: Mapped[UserType] = mapped_column(SqlEnum(UserType, name="usertype"), nullable=True,

@@ -16,7 +16,6 @@ from app.bot.keyboards.inline import (
     FRIENDS_QUIZ_DURATION_SET,
     FRIENDS_QUIZ_LIST_PAGE,
     MENU_FRIENDS,
-    MENU_JOIN_LIVE_SESSION,
     MENU_RESULTS,
     MENU_TEST_CREATE,
     MENU_TEST_WORK,
@@ -41,11 +40,11 @@ from app.bot.keyboards.inline import (
 from app.bot.keyboards.reply import (
     MENU_APP_TEXT,
     MENU_FRIENDS_TEXT,
-    MENU_JOIN_LIVE_SESSION_TEXT,
     MENU_RESULTS_TEXT,
     MENU_TEST_CREATE_TEXT,
     MENU_TEST_WORK_TEXT,
     MENU_TESTS_TEXT,
+    RETIRED_MENU_TEXTS,
     main_menu_keyboard,
 )
 from app.bot.states import CHANNEL_TARGET_KEY, QuizDurationState, QuizGenerationState
@@ -77,15 +76,6 @@ APP_PROMPT = (
     "🚀 <b>EduNova ilovasi</b>\n\n"
     "Testlar, natijalar va tahlil — hammasi bitta joyda."
 )
-
-MENU_MESSAGES = {
-    MENU_JOIN_LIVE_SESSION: "Jonli sessiyaga qo'shilish bo'limi hozircha tayyorlanmoqda.",
-}
-
-MENU_TEXT_MESSAGES = {
-    MENU_JOIN_LIVE_SESSION_TEXT: MENU_MESSAGES[MENU_JOIN_LIVE_SESSION],
-}
-
 
 def parse_callback_values(data: str | None, prefix: str, count: int) -> tuple[int, ...] | None:
     values = (data or "").removeprefix(prefix).split(":")
@@ -501,10 +491,16 @@ async def show_results_from_menu(message: Message, state: FSMContext):
     await show_result_history(message, page=1)
 
 
-@router.message(F.text.in_(MENU_TEXT_MESSAGES.keys()))
-async def handle_menu_message(message: Message, state: FSMContext):
+@router.message(F.text.in_(RETIRED_MENU_TEXTS))
+async def retired_menu_text(message: Message, state: FSMContext):
+    """A button the menu dropped, still sitting on someone's old keyboard.
+
+    Answering with the menu does two things at once: it says the button is
+    gone without a dead-end apology, and the reply keyboard it carries
+    replaces the stale one, so the button disappears for good.
+    """
     await state.set_state(None)
-    await message.answer(MENU_TEXT_MESSAGES[message.text])
+    await show_main_menu(message)
 
 
 @router.callback_query(F.data == MENU_TEST_CREATE)
@@ -902,8 +898,3 @@ async def receive_friends_custom_duration(message: Message, state: FSMContext):
     await state.set_state(None)
     await message.answer(confirmation)
 
-
-@router.callback_query(F.data.in_(MENU_MESSAGES.keys()))
-async def handle_menu(callback: CallbackQuery):
-    await callback.answer()
-    await callback.message.answer(MENU_MESSAGES[callback.data])

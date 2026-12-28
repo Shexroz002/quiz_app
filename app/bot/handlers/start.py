@@ -15,6 +15,7 @@ from app.bot.keyboards.inline import (
 from app.bot.keyboards.reply import contact_keyboard
 from app.bot.states import RegistrationState
 from app.bot.services.quiz_room import enter_room
+from app.bot.services.start_tracking import attach_user_to_hits, record_start
 from app.bot.utils.registration import (
     RegistrationConflictError,
     get_user_by_telegram_id,
@@ -39,6 +40,16 @@ async def start(message: Message, state: FSMContext, command: CommandObject):
             room_code = candidate
 
     existing_user = await get_user_by_telegram_id(telegram_user.id)
+    # Counted before anything else can go wrong, and for every press rather
+    # than only the ones that lead somewhere: an ad is judged on how many of
+    # the people it sent actually stayed, which needs both numbers.
+    source = await record_start(
+        telegram_id=telegram_user.id,
+        payload=command.args,
+        is_new_user=existing_user is None,
+        user_id=existing_user.id if existing_user else None,
+    )
+
     if existing_user:
         await state.clear()
         if room_code:
@@ -63,6 +74,7 @@ async def start(message: Message, state: FSMContext, command: CommandObject):
         first_name=telegram_user.first_name or "",
         last_name=telegram_user.last_name or "",
         pending_room_code=room_code,
+        start_source=source,
     )
     await message.answer("Telefon raqamingizni yuboring.", reply_markup=contact_keyboard())
 
@@ -163,18 +175,21 @@ async def finish_registration(callback: CallbackQuery, state: FSMContext, bot: B
 
     profile_image = await save_telegram_profile_photo(bot, telegram_user.id)
     try:
-        await register_telegram_student(
+        user = await register_telegram_student(
             telegram_id=data["telegram_id"],
             first_name=data["first_name"],
             last_name=data["last_name"],
             phone_number=data["phone_number"],
             subject_ids=selected,
             profile_image=profile_image,
+            start_source=data.get("start_source"),
         )
     except RegistrationConflictError as exc:
         await callback.answer()
         await callback.message.answer(str(exc))
         return
+
+    await attach_user_to_hits(telegram_id=telegram_user.id, user_id=user.id)
 
     await state.clear()
     await callback.message.edit_reply_markup(reply_markup=None)

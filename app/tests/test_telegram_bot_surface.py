@@ -113,13 +113,30 @@ class MenuEntryPointTests(IsolatedAsyncioTestCase):
         fsm.set_state.assert_awaited_once_with(None)
         self.assertEqual(history.await_args.kwargs, {"page": 1})
 
-    async def test_a_placeholder_button_answers_with_its_own_text(self):
-        key = next(iter(menu_handlers.MENU_TEXT_MESSAGES))
+    async def test_a_retired_button_is_answered_with_a_fresh_menu(self):
+        """Old keyboards live on phones, so the taps have to land somewhere.
+
+        Answering with the menu also replaces the stale keyboard, which is how
+        the retired button finally disappears.
+        """
+        key = next(iter(menu_handlers.RETIRED_MENU_TEXTS))
         msg, fsm = message(text=key), state()
 
-        await menu_handlers.handle_menu_message(msg, fsm)
+        with patch.object(
+            menu_handlers, "show_main_menu", new_callable=AsyncMock
+        ) as main_menu:
+            await menu_handlers.retired_menu_text(msg, fsm)
 
-        msg.answer.assert_awaited_once_with(menu_handlers.MENU_TEXT_MESSAGES[key])
+        fsm.set_state.assert_awaited_once_with(None)
+        main_menu.assert_awaited_once_with(msg)
+
+    async def test_every_retired_button_is_routed(self):
+        """A name left in the set but not on the router would answer nothing."""
+        from app.bot.keyboards.reply import RETIRED_MENU_TEXTS, main_menu_keyboard
+
+        live = {button.text for row in main_menu_keyboard().keyboard for button in row}
+        self.assertEqual(live & RETIRED_MENU_TEXTS, set())
+        self.assertTrue(RETIRED_MENU_TEXTS)
 
 
 class MenuCallbackTests(IsolatedAsyncioTestCase):
@@ -189,15 +206,6 @@ class MenuCallbackTests(IsolatedAsyncioTestCase):
         await menu_handlers.show_current_quiz_page(cb)
 
         cb.answer.assert_awaited_once_with()
-
-    async def test_a_placeholder_callback_answers_with_its_own_text(self):
-        key = next(iter(menu_handlers.MENU_MESSAGES))
-        cb = callback(data=key)
-
-        await menu_handlers.handle_menu(cb)
-
-        cb.answer.assert_awaited_once()
-        cb.message.answer.assert_awaited_once_with(menu_handlers.MENU_MESSAGES[key])
 
 
 class CatalogPaginationTests(IsolatedAsyncioTestCase):

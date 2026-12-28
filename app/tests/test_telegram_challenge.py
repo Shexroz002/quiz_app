@@ -20,11 +20,11 @@ from app.bot.keyboards.inline import (
 from app.bot.keyboards.reply import (
     MENU_FRIENDS_TEXT,
     MENU_APP_TEXT,
-    MENU_JOIN_LIVE_SESSION_TEXT,
     MENU_RESULTS_TEXT,
     MENU_TEST_CREATE_TEXT,
     MENU_TEST_WORK_TEXT,
     MENU_TESTS_TEXT,
+    RETIRED_MENU_TEXTS,
     main_menu_keyboard,
 )
 
@@ -435,10 +435,8 @@ class TelegramChallengeKeyboardTests(TestCase):
                 [MENU_APP_TEXT],
             ],
         )
-        self.assertNotIn(
-            MENU_JOIN_LIVE_SESSION_TEXT,
-            [button_text for row in rows for button_text in row],
-        )
+        shown = {button_text for row in rows for button_text in row}
+        self.assertEqual(shown & RETIRED_MENU_TEXTS, set())
 
     def test_configuration_callbacks_include_initiator_id(self):
         card = quiz_card_keyboard(7, 2, challenge_owner_id=42)

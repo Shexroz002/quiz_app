@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, String, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import BaseModel
@@ -76,3 +76,34 @@ class TelegramRoomAnalysisDelivery(BaseModel):
     delivered_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True, index=True
     )
+
+
+class TelegramStartHit(BaseModel):
+    """One `/start`, and the label it is counted under.
+
+    A row per press rather than per person on purpose: the same link is often
+    opened twice, and an ad is judged on how many of the presses it bought
+    turned into an account. `users.start_source` answers "where did this person
+    come from"; this table answers "how many opened the link and how many
+    stayed".
+
+    Nothing here is personal beyond the Telegram id that every bot update
+    already carries, and the row survives the account being deleted so the
+    counts for a past campaign stay correct.
+    """
+
+    __tablename__ = "telegram_start_hits"
+
+    #: Normalized by `normalize_start_source`, never the raw payload: an
+    #: untrusted string is validated before it is stored, and room/challenge
+    #: links collapse into one bucket each instead of one row per code.
+    source: Mapped[str] = mapped_column(String(64), index=True)
+    telegram_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    #: NULL while the person is still a stranger -- they pressed /start but have
+    #: not finished registering, or never will. Set once they do.
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    #: False when the press came from someone the bot already knew, so returning
+    #: users are not counted as new sign-ups for the campaign.
+    is_new_user: Mapped[bool] = mapped_column(Boolean, server_default="false")

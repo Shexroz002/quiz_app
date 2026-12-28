@@ -146,9 +146,11 @@ class FinishRegistrationTests(IsolatedAsyncioTestCase):
              patch("app.bot.handlers.start.save_telegram_profile_photo", AsyncMock(return_value=None)), \
              patch("app.bot.handlers.start.register_telegram_student", register), \
              patch("app.bot.handlers.start.enter_room", AsyncMock()) as enter, \
+             patch("app.bot.handlers.start.attach_user_to_hits", AsyncMock()) as attach, \
              patch("app.bot.handlers.start.show_main_menu", AsyncMock()):
             await finish_registration(callback, state, SimpleNamespace())
         self.entered = enter
+        self.attached = attach
         return callback, state, register
 
     async def test_registration_stores_the_picked_subjects(self):

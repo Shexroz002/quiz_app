@@ -29,11 +29,16 @@ async def register_telegram_student(
     phone_number: str,
     subject_ids: list[int],
     profile_image: str | None = None,
+    start_source: str | None = None,
 ) -> User:
     """Register (or link) the Telegram student and store the subjects they picked.
 
     ``education_level`` is left alone: the bot no longer asks for a grade, and an
     account linked by phone may already carry one set elsewhere.
+
+    ``start_source`` is first-touch and write-once: an account that already
+    carries one keeps it, so a person who first arrived through one campaign is
+    not re-credited to a later link they happened to open.
     """
     async with AsyncSessionLocal() as db:
         existing_by_telegram = await db.execute(
@@ -60,6 +65,7 @@ async def register_telegram_student(
                     "last_name": last_name or user.last_name,
                     "role": UserType.schoolboy,
                     "profile_image": profile_image or user.profile_image,
+                    "start_source": user.start_source or start_source,
                 },
                 commit=False,
             )
@@ -78,6 +84,7 @@ async def register_telegram_student(
                 "password_hash": hash_password(token_urlsafe(32)),
                 "role": UserType.schoolboy,
                 "profile_image": profile_image,
+                "start_source": start_source,
             }
         )
         await db.flush()

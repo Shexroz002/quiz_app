@@ -31,7 +31,12 @@ from app.repositories.quiz.quiz_repo import QuizRepository
 from app.services.quiz.multiplayer import MultiplayerQuizService, is_open_session
 
 logger = logging.getLogger(__name__)
-MAX_ROOM_PARTICIPANTS = 20
+# A classroom, not a group of friends: an Uzbek school class is commonly 30+
+# students, and a teacher who cannot fit their own class into one room has no
+# use for the feature. The group leaderboard grows with it, but the message it
+# builds is still capped by GROUP_ROOM_MESSAGE_MAX_LENGTH, which trims the tail
+# into "... yana N ishtirokchi" long before Telegram's own limit is reached.
+MAX_ROOM_PARTICIPANTS = 40
 MAX_DURATION_MINUTES = 10080
 ROOM_MESSAGE_REVISION_VERSION = "4"
 GROUP_ROOM_MESSAGE_REVISION_VERSION = "1"

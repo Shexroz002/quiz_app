@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from app.bot.handlers.quiz_room import start_room
 from app.bot.keyboards.quiz_room import player_keyboard, room_keyboard
 from app.bot.services.quiz_room import (
+    GROUP_LEADERBOARD_PREVIEW_LIMIT,
     create_room,
     format_group_leaderboard,
     format_host_waiting_room,
@@ -1162,21 +1163,25 @@ class TelegramQuizRoomFormattingTests(TestCase):
     def test_group_leaderboard_summarizes_future_overflow(self):
         quiz = SimpleNamespace(subject="Matematika", title="Algebra")
         session = SimpleNamespace(duration_minutes=15, started_at=None)
+        extra = 5
+        shown = GROUP_LEADERBOARD_PREVIEW_LIMIT
         rows = [
             {
                 "display_name": f"O'quvchi {position}",
                 "total_questions": 30,
-                "correct_answers": 30 - position,
+                "correct_answers": 30 - (position % 30),
                 "spend_time": position,
             }
-            for position in range(25)
+            for position in range(shown + extra)
         ]
 
         text = format_group_leaderboard(quiz, session, rows)
 
-        self.assertIn("20. <b>O&#x27;quvchi 19</b>", text)
-        self.assertNotIn("21. <b>O&#x27;quvchi 20</b>", text)
-        self.assertIn("… yana 5 ishtirokchi", text)
+        # Tied to the constant, not to 20: the room cap moved once already and
+        # a hard-coded number would have hidden the change instead of failing.
+        self.assertIn(f"{shown}. <b>O&#x27;quvchi {shown - 1}</b>", text)
+        self.assertNotIn(f"{shown + 1}. <b>O&#x27;quvchi {shown}</b>", text)
+        self.assertIn(f"… yana {extra} ishtirokchi", text)
         self.assertLess(len(text), 4096)
 
     def test_group_leaderboard_stays_within_limit_after_html_escaping(self):
