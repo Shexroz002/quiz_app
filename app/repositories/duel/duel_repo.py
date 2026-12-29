@@ -9,6 +9,7 @@ from app.utils.datetime import utc_now
 from app.models import Option, Question, Quiz, Subject, User, UserSubject
 from app.models.account.user import UserType
 from app.models.duel import Duel, DuelAnswer, DuelEndReason, DuelStatus
+from app.models.quiz.quiz import QuizGenerateType
 
 
 def _normalized(column):
@@ -38,12 +39,18 @@ class DuelRepository:
         """Answerable questions of the shared catalogue, with their subject.
 
         Only the catalogue (``quizzes.user_id IS NULL``): a student's own quiz
-        is private and must not reach a stranger in a duel.
+        is private and must not reach a stranger in a duel. Quizzes imported
+        from books (type ``PDF``) are left out too (owner decision).
         """
         return (
             select(Question.id, _normalized(Quiz.subject).label("subject"))
             .join(Quiz, Quiz.id == Question.quiz_id)
-            .where(Quiz.user_id.is_(None), Quiz.subject.is_not(None), Question.id.in_(_answerable()))
+            .where(
+                Quiz.user_id.is_(None),
+                Quiz.quiz_generate_type != QuizGenerateType.PDF,
+                Quiz.subject.is_not(None),
+                Question.id.in_(_answerable()),
+            )
         )
 
     async def pool_sizes(self) -> dict[str, int]:
