@@ -23,13 +23,12 @@ def _normalized(column):
     return func.lower(func.trim(column))
 
 
-def visible_quiz_condition(user_id: int):
-    """Quizzes a student is allowed to open.
+def catalog_quiz_condition(user_id: int):
+    """The shared catalogue (``user_id IS NULL``) this student may open.
 
-    Their own quizzes, plus the shared catalogue (``user_id IS NULL``) narrowed
-    to the subjects they picked at registration. ``Quiz.subject`` is free text
-    while the picked subjects are ``subjects.name`` rows, so they are matched by
-    trimmed lower-case name -- the same way ``get_topic_statistics`` matches.
+    ``Quiz.subject`` is free text while the picked subjects are ``subjects.name``
+    rows, so they are matched by trimmed lower-case name -- the same way
+    ``get_topic_statistics`` matches.
 
     A student who picked no subjects at all -- everyone who registered before the
     subject step existed -- gets the whole catalogue: there is nothing to narrow
@@ -44,16 +43,18 @@ def visible_quiz_condition(user_id: int):
     picked_any_subject = (
         select(UserSubject.id).where(UserSubject.user_id == user_id).exists()
     )
-    return or_(
-        Quiz.user_id == user_id,
-        and_(
-            Quiz.user_id.is_(None),
-            or_(
-                ~picked_any_subject,
-                _normalized(Quiz.subject).in_(chosen_subjects),
-            ),
+    return and_(
+        Quiz.user_id.is_(None),
+        or_(
+            ~picked_any_subject,
+            _normalized(Quiz.subject).in_(chosen_subjects),
         ),
     )
+
+
+def visible_quiz_condition(user_id: int):
+    """Quizzes a student is allowed to open: their own, plus the catalogue."""
+    return or_(Quiz.user_id == user_id, catalog_quiz_condition(user_id))
 
 
 def editable_quiz_condition(user_id: int):
@@ -83,6 +84,51 @@ class QuizRepository:
         )
         result = await self.db.execute(stmt)
         return result.scalar_one_or_none()
+
+    async def catalog_subjects(self, user_id: int):
+        """Test bazasidagi fanlar -- nomi, test va savol soni bilan.
+
+        Savolsiz test ham sanaladi: u ro'yxatda ko'rinib turishi kerak,
+        aks holda fan soni bilan ichidagi ro'yxat bir-biriga to'g'ri kelmaydi.
+        """
+        stmt = (
+            select(
+                Quiz.subject.label("subject"),
+                func.count(distinct(Quiz.id)).label("test_count"),
+                func.count(Question.id).label("question_count"),
+            )
+            .select_from(Quiz)
+            .outerjoin(Question, Question.quiz_id == Quiz.id)
+            .where(and_(catalog_quiz_condition(user_id), Quiz.subject.is_not(None)))
+            .group_by(Quiz.subject)
+            .order_by(func.count(distinct(Quiz.id)).desc(), Quiz.subject)
+        )
+        result = await self.db.execute(stmt)
+        return result.mappings().all()
+
+    async def catalog_tests(self, user_id: int, subject: str):
+        """Bitta fanning test bazasi -- daraxtga yig'ish uchun xom qatorlar.
+
+        Fan nomi manzildan keladi, shuning uchun taqqoslash ham
+        ``visible_quiz_condition`` dagidek: bo'sh joy qirqilib, kichik harfda.
+        """
+        stmt = (
+            select(
+                Quiz.id.label("id"),
+                Quiz.title.label("title"),
+                Quiz.subject.label("subject"),
+                func.count(Question.id).label("question_count"),
+            )
+            .select_from(Quiz)
+            .outerjoin(Question, Question.quiz_id == Quiz.id)
+            .where(and_(
+                catalog_quiz_condition(user_id),
+                _normalized(Quiz.subject) == _normalized(literal(subject)),
+            ))
+            .group_by(Quiz.id, Quiz.title, Quiz.subject)
+        )
+        result = await self.db.execute(stmt)
+        return result.mappings().all()
 
     async def get(self, quiz_id: int, user_id: int):
         stmt = select(Quiz).where(Quiz.id == quiz_id, visible_quiz_condition(user_id))

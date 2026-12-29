@@ -14,6 +14,7 @@ from app.repositories.quiz.quiz_repo import QuizRepository
 from app.services.ai.ai_report_generation import report_generation
 from app.services.ai.base import ProgressCb
 from app.services.pdf.pdf_service import PDFService
+from app.services.quiz.catalog import build_sections
 
 
 class QuizService:
@@ -23,6 +24,32 @@ class QuizService:
 
     async def list(self, user_id: int):
         return await self.repo.list(user_id)
+
+    async def catalog_subjects(self, user_id: int):
+        """Test bazasidagi fanlar ro'yxati."""
+        return await self.repo.catalog_subjects(user_id)
+
+    async def catalog_subject_tree(self, user_id: int, subject: str):
+        """Bitta fanning to'plam → bob → test daraxti.
+
+        Fan bo'sh bo'lsa 404: manzil noto'g'ri yozilgan yoki o'quvchi bu fanni
+        ro'yxatdan o'tishda tanlamagan. Ikkala holda ham bo'sh daraxt o'rniga
+        aniq xato foydaliroq.
+        """
+        rows = await self.repo.catalog_tests(user_id, subject)
+        if not rows:
+            raise HTTPException(404, "Bunday fan test bazasida topilmadi.")
+        sections = build_sections(
+            (row["id"], row["title"] or "", row["question_count"]) for row in rows
+        )
+        return {
+            # Saqlangan yozilishi qaytadi, manzilda kelgani emas.
+            "subject": next(
+                (row["subject"] for row in rows if row.get("subject")), subject
+            ),
+            "test_count": sum(section.test_count for section in sections),
+            "sections": sections,
+        }
 
     async def get(self, quiz_id: int, user_id: int):
         return await self.repo.get(quiz_id, user_id)
