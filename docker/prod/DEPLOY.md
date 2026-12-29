@@ -197,6 +197,21 @@ docker compose exec quiz_back python tool/seed_subjects.py
 8 ta fan va 24 ta test yoziladi. Skript idempotent: qayta yurgizsangiz hech narsa
 o'zgarmaydi, mavjud testlarga tegmaydi.
 
+### Kitoblardan yig'ilgan testlar (Test_baza)
+
+Lokal kompyuterda, `quiz_app` papkasida (yonida `Test_baza` turishi kerak):
+
+```bash
+tool/upload_quizzes.sh deploy@<SERVER_IP>
+```
+
+Parol bir marta so'raladi. Skript zaxira oladi, rasmlarni va JSON'ni yuklaydi,
+`--dry-run` qiladi, import qiladi va natijani tekshiradi. JSON'ni `media/` ga
+**qo'ymang**: u ochiq, ichida javoblar bor.
+
+Nomi bazada bor test o'tkazib yuboriladi. Bu testlar Bellashuvga tushmaydi, lekin
+buning uchun **avval yangi kod deploy qilingan** (7-bo'lim) bo'lishi kerak.
+
 ---
 
 ## 5. Nginx va SSL

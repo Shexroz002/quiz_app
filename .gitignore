@@ -211,3 +211,4 @@ storage
 # Service-account keys (Firebase push). Never commit.
 secrets/
 media/
+.idea
